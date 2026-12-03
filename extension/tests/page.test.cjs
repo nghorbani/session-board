@@ -54,6 +54,8 @@ function titleWritten(id, t) {
 const fake = { snapshot: snapshotOf([]), end: () => ({ status: 200, body: { ok: true, code: 'ended' } }), unarchive: () => ({ status: 200, body: { ok: true, restoredTo: null } }), suggest: () => ({ status: 200, body: { ok: true, title: 'Suggested by model' } }), title: (id, t) => titleWritten(id, t), mute: () => ({ status: 200, body: { ok: true, muted: true } }), unmute: () => ({ status: 200, body: { ok: true, muted: false } }), search: { rows: [] }, calls: [] };
 const locksOk = () => ({ status: 200, body: { ok: true, set: 0, moved: 0, cleared: 0 } });
 fake.locks = locksOk;
+const groupsOk = () => ({ status: 200, body: { ok: true } });
+fake.groups = groupsOk;
 fake.show = (v) => ({ status: 200, body: { ok: true, show: v } });
 fake.archive = () => ({ status: 200, body: { ok: true, moved: true } });
 let PORT = 0;
@@ -74,14 +76,14 @@ function serve(req, res) {
   }
   if (req.headers['x-board-token'] !== TOKEN) return json(res, 403, { error: 'forbidden' });
   if (u.pathname === '/api/sessions') { fake.polls = (fake.polls || 0) + 1; return json(res, 200, fake.snapshot); }
-  if (u.pathname === '/api/locks' && req.method === 'POST') {
+  if ((u.pathname === '/api/locks' || u.pathname === '/api/groups') && req.method === 'POST') {
     let text = '';
     req.on('data', (d) => { text += d; });
     req.on('end', () => {
       let body = null;
       try { body = JSON.parse(text); } catch (_) { /* recorded as null */ }
       fake.calls.push({ method: req.method, path: u.pathname, query: u.search, body });
-      const r = fake.locks(body || {});
+      const r = (u.pathname === '/api/groups' ? fake.groups : fake.locks)(body || {});
       if (r.never) return;                                   // taken, never answered: the page has to give up on it by itself
       setTimeout(() => json(res, r.status, r.body), r.delayMs || 0);
     });
@@ -130,7 +132,7 @@ const SAMPLE = `(function () {
   var text = function (sel) { var e = document.querySelector(sel); return e ? e.textContent : null; };
   return {
     rows: ids('#sections'), archivedList: ids('#l-archived'), results: ids('#l-results'),
-    sections: q('#sections > .section').map(function (sec) { var rowsOf = function (el) { return Array.prototype.slice.call(el.querySelectorAll(':scope > .section-body > .row[data-session]')).map(function (r) { return r.getAttribute('data-session'); }); }; var h = sec.querySelector(':scope > .section-head .fold'); var b = h.querySelector('.badge'); var t = sec.querySelector(':scope > .section-body > .empty > button[data-act="stale"]'); return { key: sec.getAttribute('data-section'), label: h.querySelector('.label').textContent, here: !!h.querySelector('.chip.here'), expanded: h.getAttribute('aria-expanded'), folded: sec.classList.contains('folded'), badge: b ? b.textContent : null, tone: b ? (b.classList.contains('wait') ? 'wait' : 'unseen') : null, n: h.querySelector('.n').textContent, rows: rowsOf(sec), stale: t ? t.textContent : null, groups: sec.querySelectorAll('.section .section').length }; }),
+    sections: q('#sections > .section[data-section]').map(function (sec) { var rowsOf = function (el) { return Array.prototype.slice.call(el.querySelectorAll(':scope > .section-body > .row[data-session]')).map(function (r) { return r.getAttribute('data-session'); }); }; var h = sec.querySelector(':scope > .section-head .fold'); if (!h) return { key: sec.getAttribute('data-section'), editing: true, rows: rowsOf(sec) }; var b = h.querySelector('.badge'); var t = sec.querySelector(':scope > .section-body > .empty > button[data-act="stale"]'); return { key: sec.getAttribute('data-section'), label: h.querySelector('.label').textContent, here: !!h.querySelector('.chip.here'), expanded: h.getAttribute('aria-expanded'), folded: sec.classList.contains('folded'), badge: b ? b.textContent : null, tone: b ? (b.classList.contains('wait') ? 'wait' : 'unseen') : null, n: h.querySelector('.n').textContent, rows: rowsOf(sec), stale: t ? t.textContent : null, groups: sec.querySelectorAll('.section .section').length }; }),
     title: document.title,
     locked: q('.row.locked[data-session]').map(function (r) { return r.getAttribute('data-session'); }),
     placed: q('#sections .row[data-group]').length,
@@ -165,7 +167,7 @@ const SAMPLE = `(function () {
     copied: window.__copied || null,
     filterline: (function () { var e = document.getElementById('filterline'); return e && e.style.display !== 'none' ? e.textContent : null; })(),
     agents: q('.row[data-session] .details [data-key="agent name"]').map(function (a) { return a.closest('.row').getAttribute('data-session') + '=' + a.textContent; }),
-    menuOpen: state.menu ? state.menu.sid : null,
+    menuOpen: state.menu ? (state.menu.group ? 'g' + state.menu.group : state.menu.sid) : null,
     menuItems: q('#menu .mi').map(function (b) { return b.getAttribute('data-act') + (b.getAttribute('aria-disabled') === 'true' ? ':off' : ''); }),
     prompts: window.__prompts || [],
     showSwitch: (function () { var b = document.querySelector('#showMode button[aria-pressed="true"]'); return b && document.getElementById('showMode').style.display !== 'none' ? b.getAttribute('data-show') : null; })(),
@@ -209,7 +211,7 @@ async function attachPage(query) {
     return a;
   };
   const mouse = (type, x, y, extra) => cdp.send('Input.dispatchMouseEvent', Object.assign({ type, x, y, button: 'none', clickCount: 0 }, extra), sessionId);
-  const KEYS = { Escape: 27, Enter: 13, Tab: 9, ArrowDown: 40, ArrowUp: 38, ArrowLeft: 37, ArrowRight: 39, Home: 36, End: 35, F2: 113, F10: 121, ' ': 32 };
+  const KEYS = { Backspace: 8, Delete: 46, Escape: 27, Enter: 13, Tab: 9, ArrowDown: 40, ArrowUp: 38, ArrowLeft: 37, ArrowRight: 39, Home: 36, End: 35, F2: 113, F10: 121, ' ': 32 };
   const waitEval = async (expr, what) => {
     const start = Date.now();
     while (Date.now() - start < 10000) { if (await ev(expr)) return true; await sleep(50); }
@@ -238,6 +240,8 @@ async function attachPage(query) {
       await mouse('mouseReleased', b.x, b.y, { button, clickCount: 1 });
       return b;
     },
+    /** Text as typed into the focused field. */
+    insert: (text) => cdp.send('Input.insertText', { text }, sessionId),
     /** A key as typed, to whatever has the focus; `mods`: 1 Alt, 2 Ctrl, 8 Shift. */
     press: async (key, mods) => {
       const code = KEYS[key] || key.toUpperCase().charCodeAt(0);
@@ -1099,7 +1103,7 @@ test('page: Lock in place holds a row at its place number in the list the switch
   s = await page.until((x) => x.locked.length === 1, 'locked at once');
   assert.deepEqual([s.locked, s.lockMarks, s.sections[0].rows], [[A], 1, [D, F, C, A, B]], 'the row stays where it was, with the lock mark');
   await page.until(() => locksCalls().length === 1, 'the POST');
-  assert.deepEqual(locksCalls(), [{ set: { [A]: 3 }, move: {}, clear: [] }], 'locked at its index in the list');
+  assert.deepEqual(locksCalls(), [{ set: { [A]: 3 }, move: {}, clear: [], within: null }], 'locked at its index in the list');
   const lockedA = { [A]: { lockSlot: 3 } };
   fake.snapshot = snapshotOf(boardRows(lockedA).concat([row(N, 'New one works', 'busy', { pid: 600, workingSince: ago(0) })]), Object.assign({ ended: endedF() }, auto));
   s = await page.until((x) => x.sections[0].rows.length === 6, 'a session started');
@@ -1116,7 +1120,7 @@ test('page: Lock in place holds a row at its place number in the list the switch
   await page.act(A, 'lock');
   s = await page.until((x) => x.locked.length === 0, 'unlocked at once');
   await page.until(() => locksCalls().length === 2, 'the second POST');
-  assert.deepEqual(locksCalls()[1], { set: {}, move: {}, clear: [A] });
+  assert.deepEqual(locksCalls()[1], { set: {}, move: {}, clear: [A], within: null });
   fake.snapshot = snapshotOf(boardRows(), Object.assign({ ended: endedF() }, { order: { show: 'running' } }));
   s = await page.until((x) => x.sections[0].rows.length === 4 && x.sections[0].rows[2] === A, 'back in the order by time');
   assert.deepEqual(s.sections[0].rows, [D, C, A, B]);
@@ -1136,12 +1140,12 @@ test('page: Alt+Down moves a card past its neighbour, locks it there and keeps t
   s = await page.until((x) => x.sections[0].rows[1] === A, 'moved at once');
   assert.deepEqual([s.sections[0].rows, s.focused, s.locked.slice().sort()], [[D, A, C, B], C, [B, C].sort()], 'the card moved one place, is locked there and kept the focus');
   await page.until(() => locksCalls().length === 1, 'the POST');
-  assert.deepEqual(locksCalls()[0], { set: { [C]: 2 }, move: {}, clear: [] }, 'the locked card below did not change its place: nothing to move');
+  assert.deepEqual(locksCalls()[0], { set: { [C]: 2 }, move: {}, clear: [], within: null }, 'the locked card below did not change its place: nothing to move');
   await page.key(C, 'ArrowDown');
   s = await page.until((x) => x.sections[0].rows[3] === C, 'past the locked card');
   assert.deepEqual(s.sections[0].rows, [D, A, B, C]);
   await page.until(() => locksCalls().length === 2, 'the second POST');
-  assert.deepEqual(locksCalls()[1], { set: { [C]: 3 }, move: { [B]: 2 }, clear: [] }, 'the card it passed is rewritten to the place it now has');
+  assert.deepEqual(locksCalls()[1], { set: { [C]: 3 }, move: { [B]: 2 }, clear: [], within: null }, 'the card it passed is rewritten to the place it now has');
   await page.key(D, 'ArrowUp');
   await sleep(300);
   s = await page.sample();
@@ -1164,13 +1168,13 @@ test('page: a drag by the grip drops a card next to another and locks it; an end
   s = await page.until((x) => secOf(x, 'w1').rows[0] === B, 'moved at once');
   assert.deepEqual([secOf(s, 'w1').rows, s.dropMarks, s.locked], [[B, D, C, F, A], 0, [B]]);
   await page.until(() => locksCalls().length === 1, 'the POST');
-  assert.deepEqual(locksCalls()[0], { set: { [B]: 0 }, move: {}, clear: [] });
+  assert.deepEqual(locksCalls()[0], { set: { [B]: 0 }, move: {}, clear: [], within: null });
   r = await page.drag(F, A, false);
   assert.equal(r.allowed, true, 'an ended card is dragged like any other');
   s = await page.until((x) => secOf(x, 'w1').rows[4] === F, 'the ended card moved');
   assert.deepEqual([secOf(s, 'w1').rows, s.locked.slice().sort()], [[B, D, C, A, F], [B, F].sort()]);
   await page.until(() => locksCalls().length === 2, 'the second POST');
-  assert.deepEqual(locksCalls()[1], { set: { [F]: 4 }, move: {}, clear: [] });
+  assert.deepEqual(locksCalls()[1], { set: { [F]: 4 }, move: {}, clear: [], within: null });
   r = await page.drag(C, Q, false);
   assert.deepEqual([r.allowed, r.marks], [false, 0], 'a card onto another window section: refused');
   await sleep(300);
@@ -1234,7 +1238,7 @@ test('page: two moves in two sections inside the guard both hold', opts, async (
   s = await page.sample();
   assert.deepEqual([secOf(s, 'w1').rows, secOf(s, 'w2').rows], [[B, A], [D, C]], 'both sections hold their new order');
   await page.until(() => locksCalls().length === 2, 'both POSTs');
-  assert.deepEqual(locksCalls(), [{ set: { [B]: 0 }, move: {}, clear: [] }, { set: { [D]: 0 }, move: {}, clear: [] }]);
+  assert.deepEqual(locksCalls(), [{ set: { [B]: 0 }, move: {}, clear: [], within: null }, { set: { [D]: 0 }, move: {}, clear: [], within: null }]);
   await page.close();
 });
 
@@ -1248,7 +1252,7 @@ test('page: with a filter typed the grip stays and Alt+Down goes past the next c
   assert.deepEqual([s.sections[0].rows, s.handles], [[C, B], 2], 'the filter hides two cards; the grip stays on the others');
   await page.key(C, 'ArrowDown');
   await page.until(() => locksCalls().length === 1, 'the POST');
-  assert.deepEqual(locksCalls()[0], { set: { [C]: 3 }, move: {}, clear: [] }, 'past B, the next card shown, and past the hidden card between them: the last place of the whole list');
+  assert.deepEqual(locksCalls()[0], { set: { [C]: 3 }, move: {}, clear: [], within: null }, 'past B, the next card shown, and past the hidden card between them: the last place of the whole list');
   await page.type('');
   s = await page.until((x) => x.sections[0].rows.length === 4, 'the filter cleared');
   assert.deepEqual(s.sections[0].rows, [D, A, B, C]);
@@ -1269,7 +1273,7 @@ test('page: a move leaves the slot of a locked card it did not move, also one pa
   s = await page.until((x) => x.sections[0].rows[1] === B, 'moved at once');
   assert.deepEqual(s.sections[0].rows, [D, B, C, A]);
   await page.until(() => locksCalls().length === 1, 'the POST');
-  assert.deepEqual(locksCalls()[0], { set: { [C]: 2 }, move: {}, clear: [] }, 'A did not move: its slot stays 9, its place in the longer list');
+  assert.deepEqual(locksCalls()[0], { set: { [C]: 2 }, move: {}, clear: [], within: null }, 'A did not move: its slot stays 9, its place in the longer list');
   await page.close();
 
   // three locks past the end; C goes before B. Kept at 9, A would sort after both: the cards would not come out as dropped
@@ -1282,7 +1286,7 @@ test('page: a move leaves the slot of a locked card it did not move, also one pa
   s = await page2.until((x) => x.sections[0].rows[2] === C, 'moved at once');
   assert.deepEqual(s.sections[0].rows, [D, A, C, B], 'as dropped');
   await page2.until(() => locksCalls().length === 1, 'the POST');
-  assert.deepEqual(locksCalls()[0], { set: { [C]: 2 }, move: { [A]: 1, [B]: 3 }, clear: [] }, 'here every lock is written at the place it has');
+  assert.deepEqual(locksCalls()[0], { set: { [C]: 2 }, move: { [A]: 1, [B]: 3 }, clear: [], within: null }, 'here every lock is written at the place it has');
   await page2.close();
 });
 
@@ -1299,7 +1303,7 @@ test('page (browser): lock requests leave the page one after the other, so the s
   await sleep(300);                                          // the first reply is still out
   assert.equal(locksCalls().length, 1, 'the unlock waits for the reply to the lock');
   await page.until(() => locksCalls().length === 2, 'then the second POST');
-  assert.deepEqual(locksCalls(), [{ set: { [A]: 2 }, move: {}, clear: [] }, { set: {}, move: {}, clear: [A] }], 'in the order of the clicks');
+  assert.deepEqual(locksCalls(), [{ set: { [A]: 2 }, move: {}, clear: [], within: null }, { set: {}, move: {}, clear: [A], within: null }], 'in the order of the clicks');
   s = await page.sample();
   assert.deepEqual(s.locked, [], 'and the page shows the last click throughout');
   fake.locks = locksOk;
@@ -1319,7 +1323,7 @@ test('page (browser): a lock request that gets no answer fails after its time, w
   await page.act(B, 'lock');                 // waits behind it
   let s = await page.until((x) => x.locked.length === 2, 'both changes shown at once');
   await page.until(() => locksCalls().length >= 1, 'the first POST');
-  assert.deepEqual(locksCalls(), [{ set: { [A]: 2 }, move: {}, clear: [] }], 'the first is out, the second waits');
+  assert.deepEqual(locksCalls(), [{ set: { [A]: 2 }, move: {}, clear: [], within: null }], 'the first is out, the second waits');
   s = await page.until((x) => x.locked.length === 0, 'the request to run out of its time');
   assert.match(String(s.notice), /^lock failed: /, 'and the notice says so');
   await sleep(400);
@@ -1327,7 +1331,7 @@ test('page (browser): a lock request that gets no answer fails after its time, w
   assert.deepEqual((await page.sample()).locked, [], 'and it is not shown as done any more');
   await page.act(C, 'lock');                 // the page works on
   await page.until(() => locksCalls().length === 2, 'the next change to go out');
-  assert.deepEqual(locksCalls()[1], { set: { [C]: 1 }, move: {}, clear: [] });
+  assert.deepEqual(locksCalls()[1], { set: { [C]: 1 }, move: {}, clear: [], within: null });
   // answered, not only drawn: the reply marks the pending change (a failure would remove it), and a marked change ends when a snapshot agrees
   const pendingC = 'state.pendingLocks[' + JSON.stringify(C) + ']';
   let acked = false;
@@ -1498,7 +1502,7 @@ test('page (webview): the lock button posts a locks message with a seq; a failed
   const locksPosted = (s) => s.posted.filter((m) => m.type === 'locks');
   await page.act(A, 'lock');
   let s = await page.until((x) => locksPosted(x).length === 1, 'the locks message');
-  assert.deepEqual(locksPosted(s)[0], { type: 'locks', set: { [A]: 2 }, move: {}, clear: [], seq: 1 });
+  assert.deepEqual(locksPosted(s)[0], { type: 'locks', set: { [A]: 2 }, move: {}, clear: [], within: null, seq: 1 });
   assert.deepEqual(s.locked, [A], 'locked at once');
   await page.host({ type: 'locksResult', ok: false, seq: 1, message: 'EACCES: permission denied' });
   s = await page.until((x) => x.notice !== null, 'the notice');
@@ -1691,5 +1695,234 @@ test('page: a poll that lands between the press on ⋯ and its release does not 
   await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: b.x, y: b.y, button: 'left', clickCount: 1 }, page.sessionId);
   const s = await page.until((x) => x.menuOpen === A, 'the menu opened by that click');
   assert.equal(s.menuOpen, A);
+  await page.close();
+});
+
+// -- groups ------------------------------------------------------------------------------------
+
+const G1 = '0a0a0a0a-1111-4111-8111-111111111111';
+const G2 = '0b0b0b0b-2222-4222-8222-222222222222';
+const G3 = '0c0c0c0c-3333-4333-8333-333333333333';
+const groupsCalls = () => fake.calls.filter((c) => c.path === '/api/groups').map((c) => c.body);
+const grp = (id, name, order, extra) => Object.assign({ id, name, order, folded: false, members: 0 }, extra);
+const tags = (page) => page.eval('Array.prototype.map.call(document.querySelectorAll("#sections .row[data-session]"), function (r) { var t = r.querySelector(".wtag"); return r.getAttribute("data-session") + "=" + (t ? t.textContent : ""); })');
+const headOf = (gid) => '#sections .section-head[data-group-id="' + gid + '"]';
+
+test('page: groups come first in their order, above a rule; a head in normal case with the badge and the count; a grouped row leaves its window section and names its window when that is another one; an empty group says how to fill it; a group whose members are all hidden says 0 of N', opts, async () => {
+  fake.calls.length = 0;
+  fake.snapshot = snapshotOf([
+    row(A, 'Here and grouped', 'idle', Object.assign({ groupId: G1, activityAt: ago(2) }, win(1, 'alpha'))),
+    row(B, 'There and grouped', 'waiting', Object.assign({ pid: 200, groupId: G1, activityAt: ago(5) }, win(2, 'beta'))),
+    row(C, 'Here alone', 'idle', Object.assign({ pid: 300 }, win(1, 'alpha'))),
+    row(D, 'There alone', 'idle', Object.assign({ pid: 400 }, win(2, 'beta'))),
+    row(E, 'Nowhere grouped', 'idle', { pid: 500, groupId: G1, window: null, activityAt: ago(9) }),
+  ], { thisWindowId: 1, groups: [grp(G3, 'Hidden', 2, { members: 3 }), grp(G1, 'Release', 0, { members: 3 }), grp(G2, 'Empty', 1)] });
+  const page = await openPage();
+  const s = await page.until((x) => x.sections.length === 5, 'three groups and two windows');
+  assert.deepEqual(s.sections.map((x) => [x.key, x.label, x.n, x.badge]), [
+    ['g' + G1, 'Release', '3', '1'], ['g' + G2, 'Empty', '0', null], ['g' + G3, 'Hidden', '0 of 3', null], ['w1', 'alpha', '1', null], ['w2', 'beta', '1', null],
+  ]);
+  assert.deepEqual(s.sections[0].rows, [A, B, E], 'by their last message, whatever their window');
+  assert.deepEqual([s.sections[3].rows, s.sections[4].rows], [[C], [D]], 'a window lists only its rows in no group');
+  assert.deepEqual((await tags(page)).filter((t) => [A, B, E].some((id) => t.startsWith(id))).sort(), [A + '=', B + '=beta', E + '=Elsewhere'].sort(), 'another window\'s row names its window');
+  const look = await page.eval('(function () { var h = document.querySelector(' + JSON.stringify(headOf(G1) + ' .label') + '); var cs = getComputedStyle(h); var rule = document.querySelector("#sections .grule"); var next = rule && rule.nextElementSibling;'
+    + ' return { size: cs.fontSize, weight: cs.fontWeight, upper: cs.textTransform, rule: Boolean(rule), after: next ? next.getAttribute("data-section") : null, empty: (document.querySelector(\'[data-section="g' + G2 + '"] .gempty\') || {}).textContent || null, hidden: document.querySelector(\'[data-section="g' + G3 + '"] .gempty\') !== null }; })()');
+  assert.deepEqual(look, { size: '13px', weight: '600', upper: 'none', rule: true, after: 'w1', empty: 'No sessions yet: drag one here or use Move to group', hidden: false });
+  await page.close();
+});
+
+test('page: + group opens a name field that keeps its text and caret through polls; Enter shows the group at once and posts create; Escape drops it; an empty Enter makes "New group"; a name over 60 characters is refused before anything is sent', opts, async () => {
+  fake.calls.length = 0;
+  fake.groups = groupsOk;
+  fake.snapshot = snapshotOf([row(A, 'Spike', 'idle')], { groups: [] });
+  const page = await openPage();
+  await page.until((x) => x.rows.includes(A), 'the row');
+  await page.pointer('#addGroup');
+  await sleep(150);
+  assert.equal(await page.eval('document.activeElement.className'), 'gname', 'the field has the focus');
+  await page.insert('Release 0.2');
+  await polls(3);
+  assert.deepEqual(await page.eval('[document.activeElement.className, document.activeElement.value, document.activeElement.selectionStart]'), ['gname', 'Release 0.2', 11], 'the polls drew it back with its text and caret');
+  await page.insert('3');
+  await page.press('Enter');
+  let s = await page.until((x) => x.sections.some((sec) => sec.label === 'Release 0.23'), 'the group at once');
+  await page.until(() => groupsCalls().length === 1, 'the POST');
+  const made = groupsCalls()[0];
+  assert.deepEqual([made.op, made.name, made.order, /^[0-9a-f-]{36}$/.test(made.id)], ['create', 'Release 0.23', 0, true]);
+  assert.equal(await page.eval('document.activeElement.getAttribute("data-act")'), 'gfold', 'the focus on the new head');
+  fake.snapshot = snapshotOf([row(A, 'Spike', 'idle')], { groups: [grp(made.id, 'Release 0.23', 0)] });
+  await page.pointer('#addGroup');
+  await page.insert('drop me');
+  await page.press('Escape');
+  s = await page.until((x) => !x.sections.some((sec) => sec.editing), 'the field gone');
+  assert.equal(groupsCalls().length, 1, 'Escape sends nothing');
+  await page.pointer('#addGroup');
+  await page.insert('x'.repeat(61));
+  await page.press('Enter');
+  await sleep(200);
+  assert.equal(await page.eval('(document.querySelector("#sections .gcap") || {}).textContent'), 'at most 60 characters');
+  assert.deepEqual([await page.eval('document.activeElement.value.length'), groupsCalls().length], [61, 1], 'the text stays, nothing sent');
+  await page.eval('document.activeElement.select(); true');
+  await page.press('Backspace');
+  await page.press('Enter');
+  await page.until(() => groupsCalls().length === 2, 'the empty name');
+  assert.deepEqual([groupsCalls()[1].name, groupsCalls()[1].order], ['New group', 1]);
+  fake.snapshot = snapshotOf([row(A, 'Spike', 'idle')], { groups: [] });
+  await page.close();
+});
+
+test('page: a create the server refuses comes back as the field with the text and the reason, also after a snapshot; a create while a filter hides every row still shows its field', opts, async () => {
+  fake.calls.length = 0;
+  fake.groups = () => ({ status: 400, body: { ok: false, error: 'at most 50 groups' } });
+  fake.snapshot = snapshotOf([row(A, 'Spike', 'idle')], { groups: [] });
+  const page = await openPage();
+  await page.until((x) => x.rows.includes(A), 'the row');
+  await page.type('nothing matches this');
+  await page.until((x) => x.rows.length === 0, 'the filter hides the row');
+  await page.pointer('#addGroup');
+  await page.insert('Fifty first');
+  assert.equal(await page.eval('Boolean(document.querySelector("#sections .gname")) && getComputedStyle(document.querySelector("#sections .gname")).display !== "none"'), true, 'the field shows through the filter');
+  await page.press('Enter');
+  const s = await page.until((x) => x.notice !== null, 'the refusal');
+  assert.equal(s.notice, 'group change failed: at most 50 groups');
+  await polls(2);
+  assert.deepEqual(await page.eval('[document.querySelector("#sections .gname").value, (document.querySelector("#sections .gcap") || {}).textContent, document.activeElement.className]'), ['Fifty first', 'at most 50 groups', 'gname'], 'the text and the reason, after a snapshot too');
+  assert.equal((await page.sample()).sections.filter((sec) => !sec.editing).length, 0, 'no group drawn for it');
+  fake.groups = groupsOk;
+  await page.close();
+});
+
+test('page: Move to group in a row\'s menu puts the row in the group at once and posts move; Remove from group takes it back; New group… makes a group with the row in it', opts, async () => {
+  fake.calls.length = 0;
+  fake.groups = groupsOk;
+  const base = () => [row(A, 'Spike', 'idle'), row(B, 'Other', 'idle', { pid: 200 })];
+  fake.snapshot = snapshotOf(base(), { groups: [grp(G1, 'Release', 0), grp(G2, 'Docs', 1)] });
+  const page = await openPage();
+  await page.until((x) => x.rows.length === 2, 'the rows');
+  await page.act(A, 'groups');
+  let s = await page.until((x) => x.menuItems[0] === 'back', 'the drill-in');
+  assert.deepEqual(s.menuItems, ['back', 'tomove', 'tomove', 'tonew'], 'back, each group, New group…');
+  await page.pointer('#menu .mi[data-to="' + G2 + '"]', 'click', false);
+  s = await page.until((x) => (x.sections.find((sec) => sec.key === 'g' + G2) || { rows: [] }).rows.includes(A), 'A in Docs at once');
+  assert.deepEqual(s.sections.find((sec) => sec.key === 'w1').rows, [B], 'gone from its window');
+  await page.until(() => groupsCalls().length === 1, 'the POST');
+  assert.deepEqual(groupsCalls()[0], { op: 'move', sessionId: A, group: G2 });
+  fake.snapshot = snapshotOf([row(A, 'Spike', 'idle', { groupId: G2 }), row(B, 'Other', 'idle', { pid: 200 })], { groups: [grp(G1, 'Release', 0), grp(G2, 'Docs', 1, { members: 1 })] });
+  await page.act(A, 'groups');
+  s = await page.until((x) => x.menuItems[0] === 'back', 'the drill-in again');
+  assert.deepEqual(s.menuItems, ['back', 'tomove', 'tomove', 'tonew', 'tomove'], 'now with Remove from group');
+  assert.equal(await page.eval('document.querySelector(\'#menu .mi[data-to="' + G2 + '"]\').getAttribute("aria-checked")'), 'true', 'a check on its group');
+  await page.pointer('#menu .mi[data-to=""]', 'click', false);
+  s = await page.until((x) => (x.sections.find((sec) => sec.key === 'w1') || { rows: [] }).rows.includes(A), 'back in its window');
+  await page.until(() => groupsCalls().length === 2, 'the second POST');
+  assert.deepEqual(groupsCalls()[1], { op: 'move', sessionId: A, group: null });
+  fake.snapshot = snapshotOf(base(), { groups: [grp(G1, 'Release', 0), grp(G2, 'Docs', 1)] });
+  await page.act(B, 'groups');
+  await page.until((x) => x.menuItems[0] === 'back', 'the drill-in for B');
+  await page.pointer('#menu .mi[data-act="tonew"]', 'click', false);
+  await sleep(150);
+  assert.equal(await page.eval('document.activeElement.className'), 'gname');
+  await page.insert('Triage');
+  await page.press('Enter');
+  s = await page.until((x) => x.sections.some((sec) => sec.label === 'Triage' && sec.rows.includes(B)), 'the new group with B in it');
+  await page.until(() => groupsCalls().length === 3, 'the create');
+  const c = groupsCalls()[2];
+  assert.deepEqual([c.op, c.name, c.order, c.assign], ['create', 'Triage', 2, B]);
+  await page.close();
+});
+
+test('page: a group\'s menu renames it (empty Enter keeps the name), moves it up and down and deletes it after Delete? (its rows go back to their windows at once); on a focused head F2 renames and Shift+F10 opens the menu, also after a poll', opts, async () => {
+  fake.calls.length = 0;
+  fake.groups = groupsOk;
+  const snap = (groups) => snapshotOf([row(A, 'Spike', 'idle', { groupId: G1 }), row(B, 'Other', 'idle', { pid: 200 })], { groups });
+  fake.snapshot = snap([grp(G1, 'Release', 0, { members: 1 }), grp(G2, 'Docs', 1)]);
+  const page = await openPage();
+  await page.until((x) => x.sections.length === 3, 'two groups and a window');
+  await page.pointer(headOf(G1) + ' .label', 'right');
+  let s = await page.until((x) => x.menuOpen === 'g' + G1 && x.menuItems.length === 4, 'the group menu');
+  assert.deepEqual(s.menuItems, ['grename', 'gup:off', 'gdown', 'gdelete'], 'Move up is off for the first group');
+  await page.pointer('#menu .mi[data-act="gdown"]', 'click', false);
+  s = await page.until((x) => x.sections[0].key === 'g' + G2, 'moved down at once');
+  await page.until(() => groupsCalls().length === 1, 'the POST');
+  assert.deepEqual(groupsCalls()[0], { op: 'order', orders: { [G2]: 0, [G1]: 1 } });
+  fake.snapshot = snap([grp(G1, 'Release', 1, { members: 1 }), grp(G2, 'Docs', 0)]);
+  await page.eval('document.querySelector(' + JSON.stringify(headOf(G1) + ' [data-act="gfold"]') + ').focus(); true');
+  await polls(2);
+  assert.equal(await page.eval('document.activeElement.closest(".section-head").getAttribute("data-group-id")'), G1, 'the head keeps the focus through polls');
+  await page.press('F2');
+  await sleep(150);
+  assert.deepEqual(await page.eval('[document.activeElement.className, document.activeElement.value]'), ['gname', 'Release']);
+  await page.press('End');
+  await page.insert(' 0.23');
+  await polls(2);
+  await page.press('Enter');
+  s = await page.until((x) => x.sections.some((sec) => sec.label === 'Release 0.23'), 'renamed at once');
+  await page.until(() => groupsCalls().length === 2, 'the rename');
+  assert.deepEqual(groupsCalls()[1], { op: 'rename', id: G1, name: 'Release 0.23' });
+  fake.snapshot = snap([grp(G1, 'Release 0.23', 1, { members: 1 }), grp(G2, 'Docs', 0)]);
+  await page.press('F2');
+  await page.eval('document.activeElement.select(); true');
+  await page.press('Backspace');
+  await page.press('Enter');
+  await polls(1);
+  s = await page.sample();
+  assert.deepEqual([s.sections.find((sec) => sec.key === 'g' + G1).label, groupsCalls().length], ['Release 0.23', 2], 'an empty name keeps the old one, nothing sent');
+  await page.press('F10', 8);
+  s = await page.until((x) => x.menuItems.length === 4, 'Shift+F10 on the head');
+  await page.pointer('#menu .mi[data-act="gdelete"]', 'click', false);
+  await sleep(150);
+  assert.equal(await page.eval('document.activeElement.textContent'), 'Delete?', 'it asks, with the focus');
+  await page.press('Enter');
+  s = await page.until((x) => !x.sections.some((sec) => sec.key === 'g' + G1), 'gone at once');
+  assert.deepEqual(s.sections.find((sec) => sec.key === 'w1').rows.slice().sort(), [A, B].sort(), 'its row is back in its window');
+  await page.until(() => groupsCalls().length === 3, 'the delete');
+  assert.deepEqual(groupsCalls()[2], { op: 'delete', id: G1 });
+  await page.close();
+});
+
+test('page: a lock counts only in its own container: a window lock does not place a grouped row; a lock made inside a group is sent with within', opts, async () => {
+  fake.calls.length = 0;
+  const rows = [
+    row(A, 'Alpha', 'idle', { groupId: G1, activityAt: ago(1), lockSlot: 1, lockGroup: null }),
+    row(B, 'Beta', 'idle', { pid: 200, groupId: G1, activityAt: ago(2), lockSlot: 0, lockGroup: G1 }),
+    row(C, 'Gamma', 'idle', { pid: 300, groupId: G1, activityAt: ago(3) }),
+  ];
+  fake.snapshot = snapshotOf(rows, { groups: [grp(G1, 'Release', 0, { members: 3 })] });
+  const page = await openPage();
+  let s = await page.until((x) => x.sections.length === 1, 'the group');
+  assert.deepEqual([s.sections[0].rows, s.locked], [[B, A, C], [B]], 'B at its group slot; A\'s window lock does not count here');
+  await page.act(C, 'lock');
+  await page.until(() => locksCalls().length === 1, 'the POST');
+  assert.deepEqual(locksCalls()[0], { set: { [C]: 2 }, move: {}, clear: [], within: G1 });
+  await page.close();
+});
+
+test('page: a failed group change undoes itself, says why under its head and in the notice', opts, async () => {
+  fake.calls.length = 0;
+  fake.groups = () => ({ status: 500, body: { ok: false, error: 'EACCES: groups' } });
+  fake.snapshot = snapshotOf([row(A, 'Spike', 'idle', { groupId: G1 })], { groups: [grp(G1, 'Release', 0, { members: 1 })] });
+  const page = await openPage();
+  await page.until((x) => x.sections.length === 1, 'the group');
+  await page.pointer(headOf(G1) + ' [data-act="gfold"]');
+  const s = await page.until((x) => x.notice !== null, 'the notice');
+  assert.equal(s.notice, 'group change failed: EACCES: groups');
+  assert.deepEqual([s.sections[0].folded, await page.eval('(document.querySelector(' + JSON.stringify('[data-section="g' + G1 + '"] .gerr') + ') || {}).textContent')], [false, 'EACCES: groups'], 'unfolded again, the reason under its head');
+  fake.groups = groupsOk;
+  await page.close();
+});
+
+test('page (webview): group changes go to the host as groups messages with a seq; a failed groupsResult undoes the change and asks for a snapshot', opts, async () => {
+  const page = await openWebviewPage(snapshotOf([row(A, 'Spike', 'idle'), row(B, 'Other', 'idle', { pid: 200 })], { groups: [grp(G1, 'Release', 0)] }));
+  await page.act(A, 'groups');
+  await page.until((x) => x.menuItems[0] === 'back', 'the drill-in');
+  await page.pointer('#menu .mi[data-to="' + G1 + '"]', 'click', false);
+  let s = await page.until((x) => x.posted.some((m) => m.type === 'groups'), 'the message');
+  const msg = s.posted.filter((m) => m.type === 'groups')[0];
+  assert.deepEqual(msg, { type: 'groups', op: 'move', sessionId: A, group: G1, seq: msg.seq });
+  assert.ok((s.sections.find((sec) => sec.key === 'g' + G1) || { rows: [] }).rows.includes(A), 'in the group at once');
+  const refreshes = s.posted.filter((m) => m.type === 'refresh').length;
+  await page.host({ type: 'groupsResult', ok: false, seq: msg.seq, message: 'not a session id' });
+  s = await page.until((x) => x.notice !== null, 'the notice');
+  assert.deepEqual([s.notice, s.sections.find((sec) => sec.key === 'w1').rows.slice().sort(), s.posted.filter((m) => m.type === 'refresh').length], ['group change failed: not a session id', [A, B].sort(), refreshes + 1]);
   await page.close();
 });

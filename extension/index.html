@@ -249,6 +249,27 @@
   .bar > i.crit { background: var(--crit); }
   .empty { color: var(--faint); font-size: 13px; padding: 6px 2px; }
 
+  /* groups: a head in normal case above its rows, a rule between the groups and the windows */
+  .group-head { display: flex; align-items: center; gap: 4px; }
+  .group-head .fold { flex: 1; min-width: 0; }
+  .group-head .label { font-size: 13px; font-weight: 600; text-transform: none; letter-spacing: 0; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .group-head .gmore, .group-head .gconfirm {
+    flex: none; height: 22px; padding: 0 6px; border: none; border-radius: 4px; background: none; color: var(--text); opacity: 0;
+  }
+  .group-head .gmore { width: 24px; font-size: 14px; line-height: 1; padding: 0; }
+  .group-head:hover .gmore, .group-head:focus-within .gmore, .group-head .gmore[aria-expanded="true"] { opacity: 1; }
+  .group-head .gmore:hover { background: color-mix(in srgb, var(--text) 12%, transparent); }
+  .group-head .gconfirm { opacity: 1; color: var(--crit); font-size: 11px; font-weight: 600; background: color-mix(in srgb, var(--crit) 15%, transparent); }
+  .group-head .gname { flex: 1; min-width: 0; font: inherit; font-size: 13px; color: var(--text); background: var(--panel); border: 1px solid var(--focus); border-radius: 4px; padding: 2px 6px; }
+  .group-head.editing { flex-wrap: wrap; }
+  .gcap { flex-basis: 100%; color: var(--crit); font-size: 11px; margin: 2px 0 0 2px; }
+  .gerr { color: var(--crit); font-size: 11px; margin: -4px 0 6px 18px; }
+  .gempty { color: var(--dim); font-size: 11.5px; padding: 2px 0 4px 4px; }
+  .gsec.nomatch { display: none; }
+  .grule { border-top: 1px solid var(--line); margin: 4px 0 14px; }
+  .addgroup { font-size: 11px; padding: 2px 8px; color: var(--dim); background: var(--panel); }
+  .addgroup:hover { color: var(--text); }
+
   /* the row menu: one element outside the lists, so a render never removes it */
   #menu {
     position: fixed; z-index: 20; width: 180px; max-height: calc(100vh - 16px); overflow-y: auto; padding: 4px 0;
@@ -278,6 +299,7 @@
       <button type="button" data-act="show" data-show="running" aria-pressed="false" title="the running sessions, and the ones that were running when their window closed or restarted">running</button>
       <button type="button" data-act="show" data-show="all" aria-pressed="false" title="also the archived sessions">all</button>
     </div>
+    <button type="button" class="addgroup" id="addGroup" data-act="addgroup" style="display:none" title="a new group: it takes sessions from any window">+ group</button>
   </header>
 
   <div class="usage" id="usage"></div>
@@ -356,6 +378,14 @@ var state = {
   menu: null,                               // { sid, list, at, opened, items } while a row's menu is open
   menuToggle: null,                         // the session whose menu a press on its own ⋯ just closed
   focusConfirm: null,                       // the session whose End? / Archive? takes the focus with the next render
+  pendingGroups: Object.create(null),       // groupId -> { value (def, null: deleted), seq, until, waiting, acked }, as pendingLocks
+  pendingMembers: Object.create(null),      // sessionId -> { value (groupId, null: none), seq, until, waiting, acked }
+  edit: null,                               // the group name field: { kind: 'new'|'rename', id, draft, selStart, selEnd, focus, assign, error }
+  editSent: null,                           // { seq, edit } of the last name sent, so a refusal can bring the text back
+  groupErrors: Object.create(null),         // groupId -> { text, until }: a failed group change, under its head
+  groupConfirm: null,                       // { id, until, held } while Delete? asks
+  groupOfSeq: Object.create(null),          // seq -> groupId of a group request, for the line under its head
+  focusGroup: null,                         // { id, act } or { add: true }: what takes the focus with the next render
 };
 
 function esc(s) {
@@ -831,6 +861,8 @@ function startConfirm(sid, archive, fromMenu) {
 
 /** A press anywhere but on a confirm keeps the session: every open confirm goes (drawn a moment later, so the press still lands on what it pressed). */
 function cancelConfirms(target) {
+  var onDelete = target && target.closest ? target.closest('.gconfirm') : null;
+  if (state.groupConfirm && !onDelete) { state.groupConfirm = null; setTimeout(render, 250); }
   var on = target && target.closest ? target.closest('.row .confirm') : null;
   var onSid = on ? on.closest('.row').getAttribute('data-session') : null;
   var gone = false;
@@ -1097,14 +1129,15 @@ function renderSwitch(data) {
  */
 function sendLocks(req) {
   var set = req.set || {}, move = req.move || {}, clear = req.clear || [];
+  var within = req.within || null;                         // the container of every entry: a group id, or null for the window section
   var seq = ++state.lockSeq, until = Date.now() + ORDER_PENDING_MS;
   var waiting = !vsapi;                                    // the browser page queues its requests (below): a change holds while it waits to be sent
-  Object.keys(set).forEach(function (id) { state.pendingLocks[id] = { slot: set[id], seq: seq, until: until, waiting: waiting }; });
-  Object.keys(move).forEach(function (id) { state.pendingLocks[id] = { slot: move[id], seq: seq, until: until, waiting: waiting }; });
-  clear.forEach(function (id) { state.pendingLocks[id] = { slot: null, seq: seq, until: until, waiting: waiting }; });
+  Object.keys(set).forEach(function (id) { state.pendingLocks[id] = { slot: set[id], group: within, seq: seq, until: until, waiting: waiting }; });
+  Object.keys(move).forEach(function (id) { state.pendingLocks[id] = { slot: move[id], group: within, seq: seq, until: until, waiting: waiting }; });
+  clear.forEach(function (id) { state.pendingLocks[id] = { slot: null, group: within, seq: seq, until: until, waiting: waiting }; });
   render();
   setTimeout(render, ORDER_PENDING_MS + 50);              // the guard's expiry needs a repaint
-  if (vsapi) { send({ type: 'locks', set: set, move: move, clear: clear, seq: seq }); return true; }
+  if (vsapi) { send({ type: 'locks', set: set, move: move, clear: clear, within: within, seq: seq }); return true; }
   // One request at a time, in the order of the clicks: two requests on two connections can reach
   // the server in either order, and a lock that lands after its unlock would stay. (The host takes
   // the webview's messages in order.) The page shows every change at once all the same.
@@ -1113,10 +1146,8 @@ function sendLocks(req) {
     // a request before this one got no answer: what the server holds is not known, and this change was made on top of it
     if (epoch !== state.lockEpoch) { onLocksResult({ ok: false, seq: seq, message: 'not sent, an earlier change got no answer' }); return; }
     // the hold counts from the moment the request leaves: one that waited behind slow replies must not run out before its own answer
-    var sent = Date.now() + ORDER_PENDING_MS;
-    Object.keys(state.pendingLocks).forEach(function (id) { var p = state.pendingLocks[id]; if (p.seq === seq) { p.waiting = false; p.until = sent; } });
-    setTimeout(render, ORDER_PENDING_MS + 50);
-    return api('POST', '/api/locks', { set: set, move: move, clear: clear }, LOCK_REPLY_MS).then(function (res) {
+    holdFromNow(seq);
+    return api('POST', '/api/locks', { set: set, move: move, clear: clear, within: within }, LOCK_REPLY_MS).then(function (res) {
       var b = res.body || {};
       onLocksResult({ ok: Boolean(res.ok && b.ok), seq: seq, message: b.error || b.message || ('http ' + res.status) });
     }).catch(function (e) {
@@ -1129,19 +1160,18 @@ function sendLocks(req) {
 }
 
 function onLocksResult(r) {
-  if (r.ok) {                                              // written: from here on a snapshot that agrees ends the hold
-    Object.keys(state.pendingLocks).forEach(function (id) { if (r.seq == null || state.pendingLocks[id].seq === r.seq) state.pendingLocks[id].acked = true; });
-    return;
-  }
-  Object.keys(state.pendingLocks).forEach(function (id) { if (r.seq == null || state.pendingLocks[id].seq === r.seq) delete state.pendingLocks[id]; });
+  settleOverlays(r);                                       // ok: a snapshot that agrees ends the hold from here on; not ok: the entries go
+  if (r.ok) return;
   notice('lock failed: ' + (r.message || 'unknown'));
   render();
 }
 
-/** The sections as the board shows them right now. */
+/** The lists as the board shows them right now: the groups, then the window sections. */
 function boardSections() {
-  return groupSessions((state.data && state.data.sessions) || [], state.data ? state.data.thisWindowId : null, endedRows(), archivedEndedRows()).sections;
+  return groupSessions((state.data && state.data.sessions) || [], state.data ? state.data.thisWindowId : null, endedRows(), archivedEndedRows()).all;
 }
+/** The container a list stands for: its group's id, or null for a window section. */
+function containerOf(sec) { return sec.group ? sec.group.id : null; }
 
 /** Where a card sits: its section, its row and its index in the section's placed list; null when it holds no place. */
 function placeOf(sid) {
@@ -1156,10 +1186,10 @@ function placeOf(sid) {
 function toggleLock(sid) {
   var at = placeOf(sid);
   if (!at) return false;
-  if (slotOf(at.row) !== null) return sendLocks({ clear: [sid] });
+  if (slotOf(at.row) !== null) return sendLocks({ clear: [sid], within: containerOf(at.sec) });
   var set = {};
   set[sid] = at.index;
-  return sendLocks({ set: set });
+  return sendLocks({ set: set, within: containerOf(at.sec) });
 }
 
 /** Put `sid` directly before or after `targetSid` in their section and lock it there; another locked card gets a new slot only when the drop moved it (see below). */
@@ -1187,6 +1217,7 @@ function applyDrop(sid, targetSid, before) {
   // A slot that was left alone can still sort its card to another place than the one it was
   // dropped around (two locks past the end, two on one slot). Then every lock is written at the place it has.
   if (placeRows(rows, slotAfter).some(function (s, index) { return s !== rows[index]; })) req = plan(true);
+  req.within = containerOf(at.sec);
   return sendLocks(req);
 }
 
@@ -1221,6 +1252,19 @@ function rowById(sid) {
 }
 
 function onRowClick(ev) {
+  var gctl = ev.target.closest ? ev.target.closest('button[data-act="gfold"], button[data-act="gmenu"], button[data-act="gdelete"], button[data-act="addgroup"]') : null;
+  if (gctl) {                                              // group heads and + group
+    ev.stopPropagation();
+    var gact = gctl.getAttribute('data-act'), gid = gctl.getAttribute('data-group-id');
+    if (gact === 'addgroup') { startNewGroup(null); return; }
+    if (gact === 'gmenu') {
+      if (state.menuToggle === 'g' + gid) { state.menuToggle = null; return; }
+      openGroupMenu(gctl.closest('.section-head'), anchorOf(gctl), ev.detail === 0);
+      return;
+    }
+    runGroupAction(gact, gid);
+    return;
+  }
   var ctl = ev.target.closest ? ev.target.closest('button[data-act="fold"], button[data-act="archived"], button[data-act="show"], button[data-act="clearfilter"]') : null;
   if (ctl) {                                               // section controls live outside the rows
     ev.stopPropagation();
@@ -1283,7 +1327,29 @@ function rowEl(sid, listId) {
 /** What kind of row an element is: the same facts rowHtml was given. */
 function rowOpts(el) {
   var past = el.getAttribute('data-past') === '1';
-  return { past: past, ended: el.getAttribute('data-ended') === '1', board: Boolean(el.getAttribute('data-group')), endable: el.getAttribute('data-live') === '1' && !past };
+  return { past: past, ended: el.getAttribute('data-ended') === '1', board: Boolean(el.getAttribute('data-group')), endable: el.getAttribute('data-live') === '1' && !past, inSections: Boolean(el.closest('#sections')) };
+}
+/** The element a menu belongs to: its row, or its group's head. */
+function menuAnchor(m) {
+  if (!m) return null;
+  if (m.group) return document.querySelector('#sections .section-head[data-group-id="' + m.group + '"]');
+  return rowEl(m.sid, m.list);
+}
+/** What the open menu offers now: a group's items, the drill-in of Move to group, or the row's own. */
+function itemsNow(m) {
+  if (m.group) { var g = groupById(m.group); return g ? groupMenuItems(g) : null; }
+  var el = rowEl(m.sid, m.list), s = rowFor(m.sid, m.list);
+  if (!el || !s) return null;
+  return m.drill ? groupDrillItems(s) : menuItems(s, rowOpts(el));
+}
+function openGroupMenu(head, at, keyboard) {
+  var gid = head.getAttribute('data-group-id');
+  if (!groupById(gid)) return;
+  closeMenu('none');
+  state.menu = { group: gid, list: 'sections', at: at, opened: Date.now(), items: null, scrollX: window.scrollX, scrollY: window.scrollY };
+  var more = head.querySelector('[data-act="gmenu"]');
+  if (more) more.setAttribute('aria-expanded', 'true');
+  drawMenu(keyboard ? 0 : -1);
 }
 
 /** What a row's menu offers, in its order, under the conditions the row's buttons had before. */
@@ -1298,6 +1364,7 @@ function menuItems(s, o) {
       ? { act: 'retitle', label: 'Asking for a title…', disabled: true }
       : { act: 'retitle', label: 'Rename…', title: 'rename in Claude Code: a model suggests a title from the progress so far, you confirm or edit it' });
   }
+  if (o.inSections && hasGroups()) items.push({ act: 'groups', label: 'Move to group', drill: true, title: 'a group takes sessions from any window' });
   if (o.board) items.push(slotOf(s) !== null
     ? { act: 'lock', label: 'Unlock', title: 'back into the order by time' }
     : { act: 'lock', label: 'Lock in place', title: 'this row keeps its place, the others sort around it' });
@@ -1341,19 +1408,21 @@ function openMenu(el, at, keyboard) {
 function drawMenu(focusIndex) {
   var m = state.menu;
   if (!m) return;
-  var el = rowEl(m.sid, m.list), s = rowFor(m.sid, m.list);
-  if (!el || !s) { closeMenu(false); return; }
-  m.items = menuItems(s, rowOpts(el));
+  var items = itemsNow(m);
+  if (!items) { closeMenu('none'); return; }
+  m.items = items;
+  var s = m.group ? null : rowFor(m.sid, m.list);
   var html = '';
   m.items.forEach(function (it, i) {
     if (it.sep) { html += '<div class="sep" role="separator"></div>'; return; }
-    html += '<button type="button" class="mi' + (it.danger ? ' danger' : '') + '" role="menuitem" tabindex="-1" data-i="' + i + '" data-act="' + esc(it.act) + '"'
-      + (it.disabled ? ' aria-disabled="true"' : '') + (it.title ? ' title="' + esc(it.title) + '"' : '') + '>'
-      + '<span class="chk">' + (it.checked ? '✓' : '') + '</span><span class="lbl">' + esc(it.label) + '</span></button>';
+    html += '<button type="button" class="mi' + (it.danger ? ' danger' : '') + '" role="' + (it.checked != null && m.drill ? 'menuitemradio' : 'menuitem') + '" tabindex="-1" data-i="' + i + '" data-act="' + esc(it.act) + '"'
+      + (it.disabled ? ' aria-disabled="true"' : '') + (it.title ? ' title="' + esc(it.title) + '"' : '')
+      + (it.drill ? ' aria-haspopup="menu"' : '') + (it.checked ? ' aria-checked="true"' : '') + (it.act === 'tomove' ? ' data-to="' + esc(it.payload || '') + '"' : '')
+      + '><span class="chk">' + (it.checked ? '✓' : '') + '</span><span class="lbl">' + esc(it.label) + (it.drill ? ' ▸' : '') + '</span></button>';
   });
   var menu = document.getElementById('menu');
   menu.innerHTML = html;
-  menu.setAttribute('aria-label', 'Actions: ' + heading(s).text);
+  menu.setAttribute('aria-label', m.group ? 'Group: ' + (groupById(m.group) || {}).name : m.drill ? 'Move to group' : 'Actions: ' + heading(s).text);
   menu.hidden = false;
   placeMenu();
   var buttons = menu.querySelectorAll('.mi');
@@ -1391,12 +1460,13 @@ function closeMenu(focus) {
   var inMenu = menu.contains(document.activeElement);
   menu.hidden = true;
   menu.innerHTML = '';
-  var el = rowEl(m.sid, m.list);
+  var el = menuAnchor(m);
   if (!el) return;
   el.classList.remove('menu-open');
-  var more = el.querySelector('[data-act="menu"]');
+  var more = el.querySelector(m.group ? '[data-act="gmenu"]' : '[data-act="menu"]');
   if (more) more.setAttribute('aria-expanded', 'false');
-  var to = focus === 'more' ? more : focus === 'row' || (focus !== 'none' && inMenu) ? (el.hasAttribute('tabindex') ? el : more) : null;
+  var home = m.group ? el.querySelector('[data-act="gfold"]') : (el.hasAttribute('tabindex') ? el : more);
+  var to = focus === 'more' ? more : focus === 'row' || (focus !== 'none' && inMenu) ? home : null;
   if (to && to.focus) to.focus({ preventScroll: true });
 }
 
@@ -1405,12 +1475,17 @@ function runMenuItem(i) {
   if (!m || !m.items) return;
   var it = m.items[i];
   if (!it || it.sep || it.disabled) return;
-  var sid = m.sid;
-  var el = rowEl(sid, m.list), s = rowFor(sid, m.list);
-  var now = el && s ? menuItems(s, rowOpts(el)) : [];
-  var still = now.filter(function (x) { return x.act === it.act && !x.disabled; })[0];
-  closeMenu(it.act === 'end' || it.act === 'archive' ? 'none' : 'row');
-  if (!still) { notice('“' + it.label + '” no longer applies to this session'); return; }
+  var now = itemsNow(m) || [];
+  var still = now.filter(function (x) { return x.act === it.act && !x.disabled && x.payload === it.payload; })[0];
+  if (still && still.act === 'groups') { m.drill = 'groups'; drawMenu(0); return; }   // the drill-in stays in the same menu
+  if (still && still.act === 'back') { m.drill = null; drawMenu(Math.max(0, (itemsNow(m) || []).map(function (x) { return x.act; }).indexOf('groups'))); return; }
+  var sid = m.sid, gid = m.group;
+  var keepsFocus = still && (still.act === 'end' || still.act === 'archive' || still.act === 'tonew' || still.act === 'grename' || still.act === 'gdelete');
+  closeMenu(keepsFocus ? 'none' : 'row');
+  if (!still) { notice('“' + it.label + '” no longer applies' + (gid ? ' to this group' : ' to this session')); return; }
+  if (gid) { runGroupAction(still.act, gid); return; }
+  if (still.act === 'tomove') { moveToGroup(sid, still.payload); return; }
+  if (still.act === 'tonew') { startNewGroup(sid); return; }
   runAction(still.act, sid, still.payload, true);
 }
 
@@ -1450,6 +1525,8 @@ function runAction(act, sid, payload, fromMenu) {
     else if (ev.key === 'Home') { ev.preventDefault(); move(0); }
     else if (ev.key === 'End') { ev.preventDefault(); move(buttons.length - 1); }
     else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); closeMenu('row'); }
+    else if (ev.key === 'ArrowRight' && cur >= 0 && buttons[cur].getAttribute('data-act') === 'groups') { ev.preventDefault(); runMenuItem(Number(buttons[cur].getAttribute('data-i'))); }
+    else if (ev.key === 'ArrowLeft' && state.menu.drill) { ev.preventDefault(); state.menu.drill = null; drawMenu(Math.max(0, (itemsNow(state.menu) || []).map(function (x) { return x.act; }).indexOf('groups'))); }
     else if (ev.key === 'Tab') closeMenu('more');            // the focus then moves on from the row, as Tab does
     else if ((ev.key === 'Enter' || ev.key === ' ') && cur >= 0) { ev.preventDefault(); runMenuItem(Number(buttons[cur].getAttribute('data-i'))); }
   });
@@ -1459,12 +1536,14 @@ function runAction(act, sid, payload, fromMenu) {
     state.pressing = Date.now();
     state.menuToggle = null;
     if (state.menu && !(t.closest && t.closest('#menu'))) {
-      var more = t.closest ? t.closest('[data-act="menu"]') : null;
-      var row = more ? more.closest('.row[data-session]') : null;
-      state.menuToggle = row && row.getAttribute('data-session') === state.menu.sid ? state.menu.sid : null;
+      var more = t.closest ? t.closest('[data-act="menu"], [data-act="gmenu"]') : null;
+      var owner = more ? (more.getAttribute('data-act') === 'gmenu' ? 'g' + more.getAttribute('data-group-id') : (more.closest('.row[data-session]') || { getAttribute: function () { return ''; } }).getAttribute('data-session')) : null;
+      var open = state.menu.group ? 'g' + state.menu.group : state.menu.sid;
+      state.menuToggle = owner && owner === open ? open : null;
       closeMenu('none');
     }
     cancelConfirms(t);
+    if (state.edit && !(t.closest && t.closest('.gname'))) state.edit.focus = false;   // a press elsewhere takes the focus from the name field
   }, true);
   // a scroll of the page closes it; a scroll event that comes late for a move made before it opened does not
   document.addEventListener('scroll', function (ev) {
@@ -1483,21 +1562,50 @@ function runAction(act, sid, payload, fromMenu) {
   document.addEventListener('pointercancel', released, true);
   window.addEventListener('blur', function () { released(); closeMenu('none'); });
   window.addEventListener('resize', function () { if (state.menu) placeMenu(); });
-  // the context-menu key or Shift+F10 on a focused row
+  // the context-menu key or Shift+F10 on a focused row or group head; F2 on a group head renames it
   document.addEventListener('keydown', function (ev) {
+    var a = document.activeElement;
+    var head = a && a.closest ? a.closest('#sections .section-head[data-group-id]') : null;
+    if (head && ev.key === 'F2' && !head.classList.contains('editing')) { ev.preventDefault(); startRename(head.getAttribute('data-group-id')); return; }
     if (!(ev.key === 'ContextMenu' || (ev.shiftKey && ev.key === 'F10'))) return;
-    var el = document.activeElement && document.activeElement.closest ? document.activeElement.closest('.row[data-session]') : null;
+    if (head && !head.classList.contains('editing')) { ev.preventDefault(); openGroupMenu(head, anchorOf(head.querySelector('[data-act="gmenu"]') || head), true); return; }
+    var el = a && a.closest ? a.closest('.row[data-session]') : null;
     if (!el) return;
     ev.preventDefault();
     var more = el.querySelector('[data-act="menu"]');
     openMenu(el, anchorOf(more || el), true);
   });
   document.addEventListener('contextmenu', function (ev) {
+    var head = ev.target.closest ? ev.target.closest('#sections .section-head[data-group-id]') : null;
+    if (head && !head.classList.contains('editing')) {
+      ev.preventDefault();
+      if (state.menu && state.menu.group === head.getAttribute('data-group-id') && Date.now() - state.menu.opened < 400) return;
+      openGroupMenu(head, { x: ev.clientX, y: ev.clientY }, false);
+      return;
+    }
     var el = ev.target.closest ? ev.target.closest('.row[data-session]') : null;
     if (!el || ev.target.closest('.details')) return;           // the details keep the browser's own menu, for copying text
     ev.preventDefault();
     if (state.menu && state.menu.sid === el.getAttribute('data-session') && Date.now() - state.menu.opened < 400) return;   // the key that opened it sends this too
     openMenu(el, { x: ev.clientX, y: ev.clientY }, false);
+  });
+  // the name field: every key keeps its text and selection in state.edit, so a poll's render draws it back
+  var keep = function (ev) {
+    var f = ev.target;
+    if (!f.classList || !f.classList.contains('gname') || !state.edit) return;
+    state.edit.draft = f.value;
+    state.edit.selStart = f.selectionStart;
+    state.edit.selEnd = f.selectionEnd;
+    state.edit.focus = true;
+    if (ev.type === 'input' && state.edit.error) { state.edit.error = null; }
+  };
+  ['input', 'keyup', 'select', 'click'].forEach(function (t) { document.addEventListener(t, keep, true); });
+  document.addEventListener('keydown', function (ev) {
+    var f = ev.target;
+    if (!f.classList || !f.classList.contains('gname') || !state.edit) return;
+    if (ev.key === 'Enter') { ev.preventDefault(); state.edit.draft = f.value; commitEdit(); }
+    else if (ev.key === 'Escape') { ev.preventDefault(); cancelEdit(); }
+    else if (ev.key === 'Tab') state.edit.focus = false;
   });
 })();
 
@@ -1539,6 +1647,333 @@ function matchesFilter(s) {
   return [s.title, s.lastPrompt, s.name, s.cwd, s.sessionId].some(function (v) { return typeof v === 'string' && v.toLowerCase().indexOf(f) !== -1; });
 }
 
+// -- groups ----------------------------------------------------------------------------------
+
+/*
+ * The board's own groups, across windows. The snapshot lists them (groups: [{ id, name, order,
+ * folded, members }]) and gives every row its groupId; the page lays its overlays over both:
+ *
+ *   a gesture (+ group, the name field, a group's menu, Move to group, a drop)
+ *     ──▶ sendGroups(req, overlay): pendingGroups / pendingMembers / pendingLocks, all with one seq,
+ *         drawn at once ──▶ host message `groups` or POST /api/groups (the lock queue, one at a time)
+ *     ──▶ groupsResult { ok, seq }: ok marks the entries of that seq, a snapshot that agrees ends them;
+ *         not ok drops them, the notice says why and a fresh snapshot is asked for
+ *
+ * A session's group is the one it names when that group exists (deleted: none). A lock counts
+ * only in the container it was made in (its lockGroup), so a lock of a window section does not
+ * place the row inside a group, nor the other way round.
+ */
+var NAME_MAX = 60;
+var BAD_NAME = /[\p{Cc}\p{Cf}]/u;
+var groupsMemo = null;
+
+function liveEntry(p) { return Boolean(p) && (Boolean(p.waiting) || p.until > Date.now()); }
+
+/** The groups as the page shows them: the snapshot's, with this page's changes on top, in their order. */
+function groupsShown() {
+  if (groupsMemo) return groupsMemo;
+  var byId = Object.create(null);
+  ((state.data && state.data.groups) || []).forEach(function (g) { byId[g.id] = Object.assign({}, g); });
+  Object.keys(state.pendingGroups).forEach(function (id) {
+    var p = state.pendingGroups[id];
+    if (!liveEntry(p)) return;
+    if (p.value === null) delete byId[id];
+    else byId[id] = Object.assign({ members: 0 }, byId[id] || {}, p.value);
+  });
+  groupsMemo = Object.keys(byId).map(function (k) { return byId[k]; }).sort(function (a, b) {
+    return (a.order - b.order) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  });
+  return groupsMemo;
+}
+function groupById(id) {
+  var gs = groupsShown();
+  for (var i = 0; i < gs.length; i++) if (gs[i].id === id) return gs[i];
+  return null;
+}
+/** The group a row stands in: a change on this page wins over the snapshot; a group that is not there is none. */
+function groupOf(s) {
+  var p = state.pendingMembers[s.sessionId];
+  var gid = liveEntry(p) ? p.value : (s.groupId || null);
+  return gid && groupById(gid) ? gid : null;
+}
+function hasGroups() { return Boolean(state.data && Array.isArray(state.data.groups)); }
+
+function newId() {
+  if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+  var b = new Uint8Array(16);
+  crypto.getRandomValues(b);
+  b[6] = (b[6] & 15) | 64;
+  b[8] = (b[8] & 63) | 128;
+  var h = Array.prototype.map.call(b, function (x) { return (x < 16 ? '0' : '') + x.toString(16); }).join('');
+  return h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20);
+}
+
+/** What the store refuses in a name, said before anything is sent; null when the name is fine. */
+function nameProblem(name) {
+  if (Array.from(name).length > NAME_MAX) return 'at most 60 characters';
+  if (BAD_NAME.test(name)) return 'no control or format characters';
+  return null;
+}
+
+/** One group gesture: its overlays at once, then the request, on the lock queue in the browser page. */
+function sendGroups(req, overlay, groupId) {
+  var seq = ++state.lockSeq, until = Date.now() + ORDER_PENDING_MS, waiting = !vsapi;
+  var mark = function (map, id, value) { map[id] = { value: value, seq: seq, until: until, waiting: waiting }; };
+  overlay({
+    group: function (id, value) { mark(state.pendingGroups, id, value); },
+    member: function (sid, gid) { mark(state.pendingMembers, sid, gid); },
+    lock: function (sid, slot, group) { state.pendingLocks[sid] = { slot: slot, group: group, seq: seq, until: until, waiting: waiting }; },
+  });
+  if (groupId) state.groupOfSeq[seq] = groupId;
+  groupsMemo = null;
+  render();
+  setTimeout(render, ORDER_PENDING_MS + 50);
+  if (vsapi) { send(Object.assign({ type: 'groups' }, req, { seq: seq })); return seq; }
+  var epoch = state.lockEpoch;
+  state.lockQueue = state.lockQueue.then(function () {
+    if (epoch !== state.lockEpoch) { onGroupsResult({ ok: false, seq: seq, message: 'not sent, an earlier change got no answer' }); return; }
+    holdFromNow(seq);
+    return api('POST', '/api/groups', req, LOCK_REPLY_MS).then(function (res) {
+      var b = res.body || {};
+      onGroupsResult({ ok: Boolean(res.ok && b.ok), seq: seq, message: b.error || b.message || ('http ' + res.status) });
+    }).catch(function (e) {
+      var noAnswer = Boolean(e && e.name === 'AbortError');
+      if (noAnswer) state.lockEpoch += 1;
+      onGroupsResult({ ok: false, seq: seq, message: noAnswer ? 'no answer from the server' : 'server not reachable' });
+    });
+  });
+  return seq;
+}
+
+/** A request leaves the browser page's queue: its entries hold from now, for the full hold. */
+function holdFromNow(seq) {
+  var sent = Date.now() + ORDER_PENDING_MS;
+  [state.pendingGroups, state.pendingMembers, state.pendingLocks].forEach(function (map) {
+    Object.keys(map).forEach(function (id) { var p = map[id]; if (p.seq === seq) { p.waiting = false; p.until = sent; } });
+  });
+  setTimeout(render, ORDER_PENDING_MS + 50);
+}
+
+/** One lifecycle for the three overlays: a reply acks or drops every entry of its seq. */
+function settleOverlays(r) {
+  [state.pendingGroups, state.pendingMembers, state.pendingLocks].forEach(function (map) {
+    Object.keys(map).forEach(function (id) {
+      if (r.seq != null && map[id].seq !== r.seq) return;
+      if (r.ok) map[id].acked = true; else delete map[id];
+    });
+  });
+  groupsMemo = null;
+}
+
+function onGroupsResult(r) {
+  settleOverlays(r);
+  var gid = state.groupOfSeq[r.seq];
+  delete state.groupOfSeq[r.seq];
+  var sent = state.editSent && state.editSent.seq === r.seq ? state.editSent : null;
+  if (sent) state.editSent = null;
+  if (r.ok) return;
+  if (sent && !state.edit) state.edit = Object.assign({}, sent.edit, { error: r.message || 'refused', focus: true });   // the text comes back with the reason
+  if (gid) state.groupErrors[gid] = { text: r.message || 'failed', until: Date.now() + 6000 };
+  setTimeout(render, 6100);
+  notice('group change failed: ' + (r.message || 'unknown'));
+  if (vsapi) send({ type: 'refresh' });
+  render();
+}
+
+function isGroupFolded(g) { return Boolean(g.folded); }
+
+/** + group, or New group… in a row's menu (which also puts the row in it): a name field at the end of the groups. */
+function startNewGroup(assign) {
+  state.edit = { kind: 'new', id: newId(), draft: '', selStart: 0, selEnd: 0, focus: true, assign: assign || null, error: null };
+  render();
+}
+function startRename(gid) {
+  var g = groupById(gid);
+  if (!g) return;
+  state.edit = { kind: 'rename', id: gid, draft: g.name, selStart: 0, selEnd: g.name.length, focus: true, error: null };
+  render();
+}
+function cancelEdit() {
+  var e = state.edit;
+  if (!e) return;
+  state.edit = null;
+  state.focusGroup = e.kind === 'rename' ? { id: e.id, act: 'gfold' } : { add: true };
+  render();
+}
+/** Enter in the name field: empty is "New group" for a new group and a cancel for a rename; the store's rules are checked here first. */
+function commitEdit() {
+  var e = state.edit;
+  if (!e) return;
+  var name = e.draft.trim();
+  if (!name) {
+    if (e.kind === 'rename') { cancelEdit(); return; }
+    name = 'New group';
+  }
+  var bad = nameProblem(name);
+  if (bad) { e.error = bad; e.focus = true; render(); return; }
+  state.edit = null;
+  var seq;
+  if (e.kind === 'new') {
+    var order = groupsShown().reduce(function (m, g) { return Math.max(m, g.order + 1); }, 0);
+    var def = { id: e.id, name: name, order: order, folded: false, members: e.assign ? 1 : 0 };
+    var req = { op: 'create', id: e.id, name: name, order: order };
+    if (e.assign) req.assign = e.assign;
+    seq = sendGroups(req, function (o) {
+      o.group(e.id, def);
+      if (e.assign) { o.member(e.assign, e.id); o.lock(e.assign, null, e.id); }
+    }, e.id);
+    state.focusGroup = { id: e.id, act: 'gfold' };
+  } else {
+    var g = groupById(e.id);
+    if (!g) { notice('the group is gone'); render(); return; }
+    state.focusGroup = { id: e.id, act: 'gfold' };
+    if (name === g.name) { render(); return; }
+    seq = sendGroups({ op: 'rename', id: e.id, name: name }, function (o) { o.group(e.id, Object.assign({}, g, { name: name })); }, e.id);
+  }
+  state.editSent = { seq: seq, edit: Object.assign({}, e, { error: null }) };
+  render();
+}
+
+function moveToGroup(sid, gid) {
+  var s = rowFor(sid, 'sections');
+  if (!s || groupOf(s) === gid) return;
+  if (gid && !groupById(gid)) { notice('the group is gone'); return; }
+  sendGroups({ op: 'move', sessionId: sid, group: gid }, function (o) { o.member(sid, gid); o.lock(sid, null, gid); });
+}
+
+function foldGroup(gid) {
+  var g = groupById(gid);
+  if (!g) return;
+  var folded = !g.folded;
+  sendGroups({ op: 'fold', id: gid, folded: folded }, function (o) { o.group(gid, Object.assign({}, g, { folded: folded })); }, gid);
+}
+
+/** Move up / Move down: the group swaps with its neighbour; every group is written its place, so no two share one. */
+function reorderGroup(gid, delta) {
+  var list = groupsShown().slice();
+  var i = -1;
+  for (var k = 0; k < list.length; k++) if (list[k].id === gid) i = k;
+  var j = i + delta;
+  if (i < 0 || j < 0 || j >= list.length) return;
+  var moved = list.splice(i, 1)[0];
+  list.splice(j, 0, moved);
+  var orders = {};
+  list.forEach(function (g, n) { orders[g.id] = n; });
+  sendGroups({ op: 'order', orders: orders }, function (o) { list.forEach(function (g, n) { o.group(g.id, Object.assign({}, g, { order: n })); }); }, gid);
+  state.focusGroup = { id: gid, act: 'gmore' };
+}
+
+/** Delete group asks once more, like End: Delete? takes the place of ⋯ and the focus. */
+function startGroupDelete(gid) {
+  var gc = state.groupConfirm;
+  if (gc && gc.id === gid && (gc.held || gc.until > Date.now())) {
+    state.groupConfirm = null;
+    var g = groupById(gid);
+    if (!g) return;
+    sendGroups({ op: 'delete', id: gid }, function (o) { o.group(gid, null); }, null);
+    return;
+  }
+  state.groupConfirm = { id: gid, until: Date.now() + CONFIRM_MS, held: false };
+  state.focusGroup = { id: gid, act: 'gdelete' };
+  render();
+  setTimeout(function () { var c = state.groupConfirm; if (c && c.id === gid && !c.held && c.until <= Date.now()) { state.groupConfirm = null; render(); } }, CONFIRM_MS + 50);
+}
+
+/** What a group's menu offers. */
+function groupMenuItems(g) {
+  var list = groupsShown();
+  var i = list.indexOf(g);
+  return [
+    { act: 'grename', label: 'Rename', title: 'F2 on the group head' },
+    { act: 'gup', label: 'Move up', disabled: i <= 0 },
+    { act: 'gdown', label: 'Move down', disabled: i < 0 || i >= list.length - 1 },
+    SEP,
+    { act: 'gdelete', label: 'Delete group', danger: true, title: 'its sessions go back to their windows; nothing is ended or archived' },
+  ];
+}
+
+/** Move to group ▸: every group (a check on the current one), a new one, out of the group, back. */
+function groupDrillItems(s) {
+  var cur = groupOf(s);
+  var items = [{ act: 'back', label: '‹ Back' }, SEP];
+  groupsShown().forEach(function (g) { items.push({ act: 'tomove', label: g.name, payload: g.id, checked: cur === g.id, title: g.name }); });
+  items.push(SEP, { act: 'tonew', label: 'New group…' });
+  if (cur) items.push({ act: 'tomove', label: 'Remove from group', payload: null });
+  return items.filter(function (it, i, all) { return !it.sep || (i < all.length - 1 && !all[i + 1].sep); });
+}
+
+function runGroupAction(act, gid) {
+  if (act === 'grename') { startRename(gid); return; }
+  if (act === 'gup') { reorderGroup(gid, -1); return; }
+  if (act === 'gdown') { reorderGroup(gid, 1); return; }
+  if (act === 'gdelete') { startGroupDelete(gid); return; }
+  if (act === 'gfold') { foldGroup(gid); return; }
+}
+
+/** Which window a grouped row belongs to, when it is not this one; '' for this window's rows. */
+function windowTag(s, thisWindowId) {
+  if (!s.window) return 'Elsewhere';
+  return s.window.id === thisWindowId ? '' : (s.window.label || ('window ' + s.window.id));
+}
+
+function nameFieldHtml(e) {
+  return '<input class="gname" data-act="gname" type="text" maxlength="200" spellcheck="false" autocomplete="off" aria-label="Group name" placeholder="New group" value="' + esc(e.draft) + '"'
+    + (e.error ? ' aria-invalid="true" aria-describedby="gcap"' : '') + '>'
+    + (e.error ? '<div class="gcap" id="gcap" role="alert">' + esc(e.error) + '</div>' : '');
+}
+
+/** The head of a group: a fold button with the name, the badge and the count, and ⋯ (or Delete? while it asks). */
+function groupHeadHtml(sec, count, folded) {
+  var g = sec.group, gid = esc(g.id);
+  var e = state.edit;
+  if (e && e.kind === 'rename' && e.id === g.id) return '<h2 class="section-head group-head editing" data-group-id="' + gid + '">' + nameFieldHtml(e) + '</h2>';
+  var gc = state.groupConfirm;
+  var asking = gc && gc.id === g.id && (gc.held || gc.until > Date.now());
+  return '<h2 class="section-head group-head" data-group-id="' + gid + '">'
+    + '<button class="fold" data-act="gfold" data-group-id="' + gid + '" aria-expanded="' + (folded ? 'false' : 'true') + '" title="' + (folded ? 'unfold' : 'fold') + '; right-click or Shift+F10: its actions, F2: rename">'
+    + '<span class="caret">' + (folded ? '▸' : '▾') + '</span><span class="label">' + esc(g.name) + '</span>' + badgeHtml(sec) + '<span class="n">' + esc(count) + '</span></button>'
+    + (asking
+      ? '<button class="gconfirm" data-act="gdelete" data-group-id="' + gid + '" title="press again to delete the group; its sessions go back to their windows">Delete?</button>'
+      : '<button class="gmore" data-act="gmenu" data-group-id="' + gid + '" aria-haspopup="menu" aria-expanded="' + (state.menu && state.menu.group === g.id ? 'true' : 'false') + '" aria-label="Group actions" title="group actions (right-click or Shift+F10)">⋯</button>')
+    + '</h2>';
+}
+
+function groupHtml(sec, limits, thisWindowId) {
+  var g = sec.group;
+  var folded = isGroupFolded(g) && !state.filter;
+  var nomatch = Boolean(state.filter) && !sec.shown.length && !sec.archived.length && !(state.edit && state.edit.id === g.id);
+  var cls = 'group section gsec' + (folded ? ' folded' : '') + (sec.waiting ? ' waiting' : sec.unseen ? ' unseen' : '') + (nomatch ? ' nomatch' : '');
+  var body = sec.shown.map(function (s) {
+    var o = { board: true, list: 'sec', group: sec.key, tag: windowTag(s, thisWindowId) };
+    if (s.live === false) { o.past = true; o.ended = true; }
+    return rowHtml(s, limits, o);
+  }).join('') + sec.archived.map(function (s) {
+    var o = { list: 'sec', tag: windowTag(s, thisWindowId) };
+    if (s.status === 'ended') { o.past = true; o.ended = true; }
+    return rowHtml(s, limits, o);
+  }).join('');
+  var shownCount = sec.shown.length + sec.archived.length;
+  var count;
+  if (!shownCount && g.members > 0) count = '0 of ' + g.members;   // members the switch or a closed window hides
+  else {
+    var running = sec.shown.filter(function (s) { return s.live !== false; }).length;
+    var endedCount = sec.shown.length - running;
+    count = running + (endedCount ? ' + ' + endedCount + ' ended' : '') + (sec.archived.length ? ' + ' + sec.archived.length + ' archived' : '');
+  }
+  if (!body && !(g.members > 0)) body = '<div class="gempty">No sessions yet: drag one here or use Move to group</div>';
+  var err = state.groupErrors[g.id];
+  return '<div class="' + cls + '" data-section="' + esc(sec.key) + '" data-group-id="' + esc(g.id) + '">' + groupHeadHtml(sec, count, folded)
+    + (err && err.until > Date.now() ? '<div class="gerr" role="alert">' + esc(err.text) + '</div>' : '')
+    + '<div class="section-body" role="list">' + body + '</div></div>';
+}
+
+/** The name field of a group being made, at the end of the groups. */
+function newGroupHtml() {
+  var e = state.edit;
+  if (!e || e.kind !== 'new') return '';
+  return '<div class="group section gsec new" data-group-id="' + esc(e.id) + '"><h2 class="section-head group-head editing" data-group-id="' + esc(e.id) + '">' + nameFieldHtml(e) + '</h2></div>';
+}
+
 // -- sections ---------------------------------------------------------------------------
 
 function putAway(s) { return Boolean(s.archived) && s.status !== 'waiting'; }   // an archived session is put away until it needs you
@@ -1571,8 +2006,10 @@ function isMuted(s) { var p = state.pendingMute[s.sessionId]; return p && p.unti
  */
 /** The row's slot as the page places it: a fresh lock change on the page wins over the last snapshot; null means not locked. */
 function slotOf(s) {
+  var gid = groupOf(s);
   var p = state.pendingLocks[s.sessionId];
-  if (p && (p.waiting || p.until > Date.now())) return p.slot;
+  if (p && (p.waiting || p.until > Date.now()) && (p.group || null) === gid) return p.slot;
+  if ((s.lockGroup || null) !== gid) return null;          // a lock counts only in the container it was made in
   return typeof s.lockSlot === 'number' && isFinite(s.lockSlot) && s.lockSlot >= 0 ? s.lockSlot : null;
 }
 
@@ -1606,14 +2043,17 @@ function groupSessions(rows, thisWindowId, ended, archivedEnded) {
     if (!byKey[key]) byKey[key] = { key: key, label: sectionLabel(s), thisWindow: thisWindowId != null && Boolean(s.window) && s.window.id === thisWindowId, list: [], shown: [], archived: [] };
     return byKey[key];
   };
-  (ended || []).forEach(function (s) { section(s).list.push(s); });
-  (archivedEnded || []).forEach(function (s) { if (matchesFilter(s)) section(s).archived.push(s); });
+  var groups = groupsShown();
+  groups.forEach(function (g) { byKey['g' + g.id] = { key: 'g' + g.id, label: g.name, group: g, thisWindow: false, list: [], shown: [], archived: [] }; });
+  var bucket = function (s) { var gid = groupOf(s); return gid ? byKey['g' + gid] : section(s); };   // a row in a group shows there, not in its window
+  (ended || []).forEach(function (s) { bucket(s).list.push(s); });
+  (archivedEnded || []).forEach(function (s) { if (matchesFilter(s)) bucket(s).archived.push(s); });
   rows.forEach(function (s) {
     var pe = state.pendingEnd[s.sessionId];
     if (pe && pe.kind === 'ended') return;
-    if (!s.archived) { section(s).list.push(s); return; }
+    if (!s.archived) { bucket(s).list.push(s); return; }
     if (!matchesFilter(s)) return;
-    if (showAll || filter || !putAway(s)) section(s).archived.push(s);   // shown in its section, after the placed rows
+    if (showAll || filter || !putAway(s)) bucket(s).archived.push(s);    // shown in its list, after the placed rows
     else archived.push(s);                                                // put away at the bottom of the page
   });
   var counts = function (list) {
@@ -1629,7 +2069,8 @@ function groupSessions(rows, thisWindowId, ended, archivedEnded) {
     Object.assign(sec, counts(sec.shown.concat(sec.archived)));
     return sec;
   };
-  var sections = Object.keys(byKey).map(function (k) { return finish(byKey[k]); })
+  var groupSecs = groups.map(function (g) { return finish(byKey['g' + g.id]); });   // every group, also an empty one: it can take a drop
+  var sections = Object.keys(byKey).filter(function (k) { return k.charAt(0) !== 'g'; }).map(function (k) { return finish(byKey[k]); })
     .filter(function (sec) { return sec.shown.length || sec.archived.length; })
     .sort(function (a, b) {
       if (a.thisWindow !== b.thisWindow) return a.thisWindow ? -1 : 1;
@@ -1637,7 +2078,7 @@ function groupSessions(rows, thisWindowId, ended, archivedEnded) {
       return (b.waiting - a.waiting) || (b.unseen - a.unseen) || a.label.localeCompare(b.label);
     });
   archived.sort(byNewest);
-  return { sections: sections, archived: archived };
+  return { groups: groupSecs, sections: sections, all: groupSecs.concat(sections), archived: archived };
 }
 
 /** Fold state is memory only: a window section starts open. */
@@ -1691,9 +2132,33 @@ function glide(before) {
   });
 }
 
+/** The name field, a group head's control or + group, given the focus back after a render. */
+function restoreGroupFocus() {
+  var e = state.edit;
+  if (e && e.focus) {
+    var input = document.querySelector('#sections .gname');
+    if (input) {
+      if (document.activeElement !== input) input.focus({ preventScroll: true });
+      try { input.setSelectionRange(e.selStart, e.selEnd); } catch (_) { /* not a text field any more */ }
+    }
+    return;
+  }
+  var fg = state.focusGroup;
+  if (!fg) return;
+  state.focusGroup = null;
+  var el = fg.add ? document.getElementById('addGroup') : document.querySelector('#sections .section-head[data-group-id="' + fg.id + '"] [data-act="' + fg.act + '"]')
+    || document.querySelector('#sections .section-head[data-group-id="' + fg.id + '"] [data-act="gfold"]');
+  if (el && el.focus) {
+    el.focus({ preventScroll: true });
+    if (fg.act === 'gdelete' && state.groupConfirm && document.activeElement === el) state.groupConfirm.held = true;
+  }
+}
+
 /** The control inside a row that holds the keyboard focus, so a render can hand the focus to its replacement. */
 function focusedInRow() {
   var el = document.activeElement;
+  var head = el && el.closest ? el.closest('#sections .section-head[data-group-id]') : null;
+  if (head && el.getAttribute('data-act') !== 'gname') return { group: head.getAttribute('data-group-id'), act: el.getAttribute('data-act') };
   var row = el && el.closest ? el.closest('.row[data-session]') : null;
   if (!row) return null;
   var list = row.closest('#sections, #l-archived, #l-results');
@@ -1705,6 +2170,10 @@ function focusedInRow() {
 
 /** Give the focus back after a render: to the same control of the same row (same action, same key), else to the row. A row that is gone takes the focus with it. */
 function restoreFocus(f) {
+  if (f && f.group) {                                      // a group head's control: the same control of the same group
+    if (!state.focusGroup) state.focusGroup = { id: f.group, act: f.act || 'gfold' };
+    return;
+  }
   if (!f || !f.list) return;
   var rows = document.getElementById(f.list).querySelectorAll('.row[data-session]');
   for (var i = 0; i < rows.length; i++) {
@@ -1721,6 +2190,7 @@ function restoreFocus(f) {
 var PRESS_HOLD_MS = 2000;                                  // a press that never reports its release holds renders no longer than this
 
 function render() {
+  groupsMemo = null;                                       // the groups are read afresh for every render
   if (state.drag) { state.renderDue = true; return; }     // never replace the DOM under a drag; dragend renders
   // nor between a press and its click: a poll that replaced the button under the pointer would eat the click
   if (state.pressing && Date.now() - state.pressing < PRESS_HOLD_MS) { state.renderDue = true; return; }
@@ -1745,7 +2215,7 @@ function render() {
 
   var g = groupSessions(all, data ? data.thisWindowId : null, ended, archivedEnded);
   var onBoard = Object.create(null);                       // the search results skip what the sections already show
-  g.sections.forEach(function (sec) { sec.shown.concat(sec.archived).forEach(function (s) { onBoard[s.sessionId] = true; }); });
+  g.all.forEach(function (sec) { sec.shown.concat(sec.archived).forEach(function (s) { onBoard[s.sessionId] = true; }); });
 
   // search results block
   var gr = document.getElementById('g-results');
@@ -1786,7 +2256,12 @@ function render() {
   renderSwitch(data);
 
   var emptyText = state.filter ? 'No live session matches.' : 'No live sessions.';
-  document.getElementById('sections').innerHTML = g.sections.length ? g.sections.map(function (sec) { return sectionHtml(sec, limits); }).join('') : '<div class="group"><div class="empty">' + emptyText + '</div></div>';
+  var thisWindowId = data ? data.thisWindowId : null;
+  var groupsHtml = g.groups.map(function (sec) { return groupHtml(sec, limits, thisWindowId); }).join('') + newGroupHtml();
+  var windowsHtml = g.sections.map(function (sec) { return sectionHtml(sec, limits); }).join('');
+  document.getElementById('addGroup').style.display = hasGroups() ? '' : 'none';
+  document.getElementById('sections').innerHTML = (groupsHtml ? groupsHtml + '<div class="grule" role="separator"></div>' : '')
+    + (windowsHtml || (g.groups.some(function (sec) { return sec.shown.length || sec.archived.length; }) ? '' : '<div class="group"><div class="empty">' + emptyText + '</div></div>'));
 
   var archived = g.archived;
   var archivedHtml = '';
@@ -1797,6 +2272,7 @@ function render() {
   document.getElementById('g-archived').style.display = archived.length ? '' : 'none';
   document.getElementById('l-archived').innerHTML = archivedHtml;
   restoreFocus(focus);
+  restoreGroupFocus();
   if (state.focusConfirm) {
     var fsid = state.focusConfirm;
     state.focusConfirm = null;
@@ -1808,7 +2284,7 @@ function render() {
       document.getElementById('live').textContent = 'Press Enter to ' + (cb.getAttribute('data-act') === 'archive' ? 'archive' : 'end') + ' it, Escape to keep it';
     }
   }
-  if (state.menu && !rowEl(state.menu.sid, state.menu.list)) closeMenu('none');
+  if (state.menu && !menuAnchor(state.menu)) closeMenu('none');
   glide(tops);
 }
 
@@ -1823,12 +2299,28 @@ function onSnapshot(data) {
     if (!row || (pe.pid != null && row.pid !== pe.pid)) delete state.pendingEnd[sid];
   });
   // a lock change holds until its reply came and a snapshot agrees with it (or no longer lists the card), or the guard expires
+  var listed = (data.sessions || []).concat(data.ended || [], data.archivedEnded || []);
+  var rowOf = function (sid) { for (var i = 0; i < listed.length; i++) if (listed[i].sessionId === sid) return listed[i]; return null; };
+  var spent = function (p) { return !p.waiting && p.until <= Date.now(); };
   Object.keys(state.pendingLocks).forEach(function (sid) {
     var p = state.pendingLocks[sid];
-    var row = (data.sessions || []).concat(data.ended || []).filter(function (x) { return x.sessionId === sid; })[0];
-    var slot = row && typeof row.lockSlot === 'number' ? row.lockSlot : null;
-    if (!row || (p.acked && slot === p.slot) || (!p.waiting && p.until <= Date.now())) delete state.pendingLocks[sid];
+    var row = rowOf(sid);
+    var slot = row && typeof row.lockSlot === 'number' && (row.lockGroup || null) === (p.group || null) ? row.lockSlot : null;
+    if (!row || (p.acked && slot === p.slot) || spent(p)) delete state.pendingLocks[sid];
   });
+  Object.keys(state.pendingMembers).forEach(function (sid) {
+    var p = state.pendingMembers[sid];
+    var row = rowOf(sid);
+    if (!row || (p.acked && (row.groupId || null) === p.value) || spent(p)) delete state.pendingMembers[sid];
+  });
+  var known = Object.create(null);
+  (data.groups || []).forEach(function (g) { known[g.id] = g; });
+  Object.keys(state.pendingGroups).forEach(function (id) {
+    var p = state.pendingGroups[id], g = known[id];
+    var agrees = p.value === null ? !g : Boolean(g) && g.name === p.value.name && g.order === p.value.order && Boolean(g.folded) === Boolean(p.value.folded);
+    if ((p.acked && agrees) || spent(p)) delete state.pendingGroups[id];
+  });
+  groupsMemo = null;
   // the switch holds its mode until a snapshot agrees, or the guard expires
   var ps = state.pendingShow;
   if (ps && ((data.order && data.order.show === ps.show) || ps.until <= Date.now())) state.pendingShow = null;
@@ -1900,6 +2392,13 @@ document.addEventListener('focusin', function (ev) {
   if (pe && pe.kind === 'confirming') pe.held = true;
 });
 document.addEventListener('keydown', function (ev) {
+  var gb = ev.target && ev.target.closest ? ev.target.closest('.gconfirm') : null;
+  if (gb && (ev.key === 'Escape' || ev.key === 'Tab')) {
+    state.groupConfirm = null;
+    if (ev.key === 'Escape') { ev.preventDefault(); state.focusGroup = { id: gb.getAttribute('data-group-id'), act: 'gmore' }; render(); }
+    else setTimeout(render, 0);
+    return;
+  }
   var b = ev.target && ev.target.closest ? ev.target.closest('.row .confirm') : null;
   if (!b || (ev.key !== 'Escape' && ev.key !== 'Tab')) return;
   delete state.pendingEnd[b.closest('.row').getAttribute('data-session')];
@@ -1976,6 +2475,7 @@ if (vsapi) {
     else if (m.type === 'showModeResult') onShowModeResult(m);
     else if (m.type === 'archivePastResult') onArchivePastResult(m);
     else if (m.type === 'locksResult') onLocksResult(m);
+    else if (m.type === 'groupsResult') onGroupsResult(m);
     else if (m.type === 'searchResult') onSearchResult(m.data);
     else if (m.type === 'openResult') {
       if (m.restoredTo) applyRestore(m.sessionId, m.restoredTo);
