@@ -1854,7 +1854,9 @@ test('page: a group\'s menu renames it (empty Enter keeps the name), moves it up
   assert.deepEqual(await page.eval('[document.activeElement.className, document.activeElement.value]'), ['gname', 'Release']);
   await page.press('End');
   await page.insert(' 0.23');
+  assert.deepEqual(await page.eval('[document.activeElement.className, document.activeElement.value, state.edit && state.edit.draft]'), ['gname', 'Release 0.23', 'Release 0.23'], 'typed into the field');
   await polls(2);
+  assert.deepEqual(await page.eval('[document.activeElement.className, document.activeElement.value, state.edit && state.edit.draft]'), ['gname', 'Release 0.23', 'Release 0.23'], 'still there after the polls');
   await page.press('Enter');
   s = await page.until((x) => x.sections.some((sec) => sec.label === 'Release 0.23'), 'renamed at once');
   await page.until(() => groupsCalls().length === 2, 'the rename');
