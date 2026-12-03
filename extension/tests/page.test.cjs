@@ -1926,3 +1926,57 @@ test('page (webview): group changes go to the host as groups messages with a seq
   assert.deepEqual([s.notice, s.sections.find((sec) => sec.key === 'w1').rows.slice().sort(), s.posted.filter((m) => m.type === 'refresh').length], ['group change failed: not a session id', [A, B].sort(), refreshes + 1]);
   await page.close();
 });
+
+// -- design: light themes and narrow side bars --------------------------------------------------
+
+/** The contrast of two "rgb(r, g, b)" colours, as WCAG counts it. */
+function contrast(a, b) {
+  const lum = (c) => {
+    const [r, g, bl] = c.match(/\d+(\.\d+)?/g).slice(0, 3).map(Number).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+  };
+  const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m);
+  return (x + 0.05) / (y + 0.05);
+}
+
+test('page (webview): in a light theme the lights take the darker shades, each at least 3:1 against the side bar', opts, async () => {
+  const snap = snapshotOf([
+    row(A, 'Waits', 'waiting'), row(B, 'Works', 'busy', { pid: 200 }), row(C, 'Answered', 'idle', { pid: 300, unseen: true, unseenAt: Date.now() }), row(D, 'Rests', 'idle', { pid: 400 }),
+  ], { ended: [ended(E, 'Was open', { kept: true })], order: { show: 'auto' } });
+  const page = await openWebviewPage(snap);
+  await page.until((x) => x.rows.length === 5, 'the rows');
+  await page.eval('document.body.classList.add("vscode-light"); document.body.style.background = "#f8f8f8"; true');
+  const colours = await page.eval('(function () { var c = function (id, prop) { return getComputedStyle(document.querySelector(\'.row[data-session="\' + id + \'"] .light\'), "::before")[prop]; };'
+    + ' return { waiting: c(' + JSON.stringify(A) + ', "backgroundColor"), busy: c(' + JSON.stringify(B) + ', "backgroundColor"), unseen: c(' + JSON.stringify(C) + ', "borderTopColor"), idle: c(' + JSON.stringify(D) + ', "backgroundColor"), kept: c(' + JSON.stringify(E) + ', "borderTopColor") }; })()');
+  assert.deepEqual(colours, { waiting: 'rgb(154, 103, 0)', busy: 'rgb(9, 105, 218)', unseen: 'rgb(26, 127, 55)', idle: 'rgb(107, 114, 128)', kept: 'rgb(107, 114, 128)' });
+  for (const [state, colour] of Object.entries(colours)) assert.ok(contrast(colour, 'rgb(248, 248, 248)') >= 3, state + ' ' + colour + ' reaches ' + contrast(colour, 'rgb(248, 248, 248)').toFixed(2) + ':1');
+  await page.eval('document.body.classList.remove("vscode-light"); true');
+  const dark = await page.eval('getComputedStyle(document.querySelector(\'.row[data-session="' + B + '"] .light\'), "::before").backgroundColor');
+  assert.equal(dark, 'rgb(74, 158, 255)', 'a dark theme keeps the board\'s own blue');
+  await page.close();
+});
+
+test('page: at 300 and 400 px a grouped, locked, muted row of another window keeps a title of 100 px or more and nothing overflows, in the side bar and in a narrow browser window; the context number goes below a 340 px row', opts, async () => {
+  const snap = snapshotOf([
+    row(A, 'A rather long title for a session that works on the parser and its tests', 'idle', Object.assign({ groupId: G1, lockSlot: 0, lockGroup: G1, muted: true, contextTokens: 95000, pct: 95 }, win(2, 'a-window-with-a-long-name'))),
+    row(B, 'Short', 'idle', Object.assign({ pid: 200 }, win(1, 'here'))),
+  ], { thisWindowId: 1, groups: [grp(G1, 'Release', 0, { members: 1 })] });
+  for (const webview of [true, false]) {
+    for (const width of [300, 400]) {
+      fake.snapshot = snap;
+      const page = webview ? await openWebviewPage(snap) : await openPage();
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false }, page.sessionId);
+      await page.until((x) => x.rows.includes(A), 'the rows');
+      await sleep(300);
+      const m = await page.eval('(function () { var r = document.querySelector(' + JSON.stringify(rowSel(A)) + '); var line = r.querySelector(".line"); var w = function (sel) { var e = r.querySelector(sel); return e ? Math.round(e.getBoundingClientRect().width) : 0; };'
+        + ' var ctx = r.querySelector(".ctxn");'
+        + ' return { line: Math.round(line.clientWidth), overflow: line.scrollWidth - line.clientWidth, title: w(".title"), tag: w(".wtag"), id: w(".sid"), lock: w(".mark.lock"), mute: w(".mark.muted"), ctx: ctx ? getComputedStyle(ctx).display : null, page: document.documentElement.scrollWidth - document.documentElement.clientWidth }; })()');
+      const where = (webview ? 'side bar' : 'browser') + ' at ' + width + ' px: ' + JSON.stringify(m);
+      assert.ok(m.title >= 100, 'the title keeps 100 px or more, ' + where);
+      assert.equal(m.overflow <= 0 && m.page <= 0, true, 'nothing overflows, ' + where);
+      assert.ok(m.id >= 40 && m.lock === 11 && m.mute === 11, 'the id and the marks never shrink, ' + where);
+      assert.equal(m.ctx === 'none', m.line < 340, 'the context number only in a row of 340 px or more, ' + where);
+      await page.close();
+    }
+  }
+});
