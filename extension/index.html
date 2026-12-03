@@ -19,6 +19,12 @@
     --ok: #3fb950;
     --warn: #d29922;
     --crit: #f85149;
+    --mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
+    --focus: var(--busy);
+    --menu-bg: #23272e;
+    --menu-fg: #e6e9ef;
+    --menu-sel-bg: #2f4a6e;
+    --menu-sel-fg: #ffffff;
   }
   body.vscode {
     --bg: var(--vscode-sideBar-background, #14161a);
@@ -28,12 +34,24 @@
     --text: var(--vscode-foreground, #e6e9ef);
     --dim: var(--vscode-descriptionForeground, #8b93a1);
     --faint: var(--vscode-disabledForeground, #626a78);
+    --mono: var(--vscode-editor-font-family, "Cascadia Mono", Consolas, monospace);
+    --focus: var(--vscode-focusBorder, #4a9eff);
+    --menu-bg: var(--vscode-menu-background, #23272e);
+    --menu-fg: var(--vscode-menu-foreground, #e6e9ef);
+    --menu-sel-bg: var(--vscode-menu-selectionBackground, #2f4a6e);
+    --menu-sel-fg: var(--vscode-menu-selectionForeground, #ffffff);
     padding: 8px 6px 24px;
-    font-size: 12.5px;
+    font-family: var(--vscode-font-family, ui-sans-serif, "Segoe UI", system-ui, sans-serif);
+    font-size: var(--vscode-font-size, 12.5px);
   }
   body.vscode h1 { display: none; }
-  body.vscode .row.waiting { background: color-mix(in srgb, var(--wait) 14%, var(--panel)); }
-  body.vscode .row.waiting:hover { background: color-mix(in srgb, var(--wait) 22%, var(--panel)); }
+  /* the status colours are literals made for dark themes; on a light one they fall under 3:1, these reach 4.5:1 */
+  body.vscode-light, body.vscode-high-contrast-light {
+    --busy: #0969da;
+    --wait: #9a6700;
+    --ok: #1a7f37;
+    --idle: #6b7280;
+  }
 
   * { box-sizing: border-box; }
   body {
@@ -41,6 +59,7 @@
     font: 14px/1.45 ui-sans-serif, -apple-system, "Segoe UI", system-ui, sans-serif;
     padding: 20px 16px 48px;
   }
+  @media (max-width: 420px) { body:not(.vscode) { padding: 8px 6px 24px; } }   /* a narrow browser window gets the side bar's room */
   .wrap { max-width: 1040px; margin: 0 auto; }
 
   header { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; margin-bottom: 12px; }
@@ -132,109 +151,121 @@
   }
   .badge.wait { background: color-mix(in srgb, var(--wait) 28%, var(--panel-2)); color: var(--wait); }
   .badge.unseen { background: color-mix(in srgb, var(--ok) 22%, var(--panel-2)); color: var(--ok); }
+  .chip { color: var(--dim); border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; margin-right: 6px; font-size: 10.5px; }
   .chip.here { color: var(--busy); border-color: var(--busy); text-transform: none; letter-spacing: 0; font-weight: 500; }
-  .chip.muted { color: var(--faint); border-style: dotted; }
   .filterline { color: var(--busy); font-size: 11.5px; margin: 0 2px 10px; }
   .filterline button { margin-left: 8px; font-size: 11px; padding: 0 6px; }
-  .row .agent { background: none; border: none; padding: 0; margin: 0 6px 0 0; color: var(--dim); font: inherit; cursor: copy; }
-  .row .agent:hover { color: var(--text); text-decoration: underline; border: none; background: none; }
-  .row.muted .main, .row.muted .status { opacity: .6; }   /* silent and uncounted, still in its place */
   .subhead {
     display: flex; align-items: center; gap: 7px; margin: 10px 0 6px 2px;
     font-size: 11px; font-weight: 600; color: var(--faint); text-transform: uppercase; letter-spacing: .9px;
   }
   .subhead .n { font-weight: 500; letter-spacing: 0; text-transform: none; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-  .row {
-    display: grid; grid-template-columns: 1fr 128px 150px 160px;
-    gap: 12px; align-items: center; padding: 9px 12px; margin-bottom: 5px;
-    background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--idle);
-    border-radius: 6px; cursor: pointer;
+  /*
+   * One line per session: [grip on hover][light] title ... [ctx%] [lock] [mute] id time
+   * The time gives way to the menu button on hover and on focus, so the width never changes.
+   * The grip sits in the left gutter of the list and takes no width in the row.
+   */
+  .section-body, #l-results, #l-archived { padding-left: 12px; container-type: inline-size; }
+  .row { position: relative; padding: 0 6px 0 4px; border-radius: 4px; cursor: pointer; }
+  .row > .line { display: flex; align-items: center; gap: 6px; height: 24px; min-width: 0; }
+  .row:hover, .row.menu-open { background: var(--panel-2); }
+  .row.waiting { background: color-mix(in srgb, var(--wait) 14%, transparent); }
+  .row.waiting:hover, .row.waiting.menu-open { background: color-mix(in srgb, var(--wait) 22%, transparent); }
+  .row:focus-visible { outline: 1px solid var(--focus); outline-offset: -1px; }
+  .row button:focus-visible, #menu .mi:focus-visible { outline: 1px solid var(--focus); outline-offset: -1px; }
+  .row .handle {
+    position: absolute; left: -12px; top: 0; width: 14px; height: 24px; display: flex; align-items: center; justify-content: center;
+    color: var(--dim); cursor: grab; user-select: none; visibility: hidden;
   }
-  .row:hover { border-color: #414855; background: var(--panel-2); }
-  .row.waiting { border-left-color: var(--wait); background: #221d12; }
-  .row.waiting:hover { background: #2a2417; }
-  .row.busy { border-left-color: var(--busy); }
-  .row.unseen { border-left-color: var(--ok); }
-  .row.past { border-left-color: var(--faint); opacity: .92; }
-  .row.copied { border-color: var(--ok); }
-  .row.jumped { border-color: var(--busy); }
-  .row.ending { opacity: .55; }
-  .row.error { border-color: var(--crit); }
-  .row.archived { opacity: .6; }
-  .chip.archived { color: var(--dim); border-style: dashed; }
-  .row > .main { min-width: 0; }   /* lets the title ellipsize instead of pushing the status out of the card */
-  /* the rail: grip and lock on the left edge of every card that has a place in its section */
-  .row.board { grid-template-columns: 22px 1fr 128px 150px 160px; padding-left: 0; }
-  .rail { align-self: stretch; margin: -9px 0; display: flex; flex-direction: column; border-right: 1px solid var(--line); border-radius: 3px 0 0 3px; }
-  .rail .handle { flex: 1; display: flex; align-items: center; justify-content: center; cursor: grab; color: var(--faint); user-select: none; }
-  .rail .handle:hover { color: var(--text); }
-  .rail .handle:active { cursor: grabbing; }
-  .lockbtn { background: none; border: none; border-radius: 0 0 0 3px; color: var(--faint); padding: 5px 0 8px; margin: 0; line-height: 1; }
-  .lockbtn:hover { color: var(--text); background: none; border: none; }
-  .lockbtn.on { color: var(--text); }
-  .row.locked .rail { background: color-mix(in srgb, var(--text) 9%, transparent); border-right-color: var(--dim); }
+  .row:hover .handle, .row:focus-within .handle, .row.dragging .handle { visibility: visible; }
+  .row .handle:hover { color: var(--text); }
+  .row .handle:active { cursor: grabbing; }
   .row.dragging { opacity: .5; }
-  .row.drop-before { box-shadow: 0 -2px 0 0 var(--busy); }
-  .row.drop-after { box-shadow: 0 2px 0 0 var(--busy); }
-  .row:focus-visible { outline: 1px solid var(--busy); outline-offset: 1px; }
+  .row.drop-before { box-shadow: inset 0 2px 0 0 var(--busy); }
+  .row.drop-after { box-shadow: inset 0 -2px 0 0 var(--busy); }
 
-  .title { font-weight: 600; letter-spacing: .1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .title.untitled { color: var(--dim); font-weight: 500; font-style: italic; }
-  .sub { color: var(--faint); font-size: 11.5px; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .sub .nm { color: var(--dim); }
-  .chip { color: var(--dim); border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; margin-right: 6px; font-size: 10.5px; }
-  .sid { background: none; border: none; padding: 0; margin: 0 6px 0 0; color: var(--faint); font: inherit; font-variant-numeric: tabular-nums; cursor: copy; }
-  .sid:hover { color: var(--text); text-decoration: underline; border: none; background: none; }
-  .details { color: var(--faint); font-size: 11px; margin-top: 4px; line-height: 1.6; }
-  .details div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .details .k { color: var(--dim); margin-right: 4px; }
-  .details .copyval { background: none; border: none; padding: 0; margin: 0; color: inherit; font: inherit; cursor: copy; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
-  .details .copyval:hover { color: var(--text); text-decoration: underline; border: none; background: none; }
-  .chip.live { color: var(--ok); border-color: var(--ok); }
-  .snips { grid-column: 1 / -1; color: var(--dim); font-size: 11.5px; margin-top: 2px; }
-  .snips div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* the light: colour and shape, so the state reads without colour too */
+  .light { flex: 0 0 9px; height: 9px; display: inline-flex; align-items: center; justify-content: center; }
+  .light::before { content: ''; display: block; box-sizing: border-box; }
+  .light.idle::before { width: 6px; height: 6px; border-radius: 50%; background: var(--idle); }
+  .light.busy::before { width: 7px; height: 7px; border-radius: 50%; background: var(--busy); animation: sb-pulse 1.6s ease-in-out infinite alternate; }
+  .light.waiting::before { width: 7px; height: 7px; background: var(--wait); transform: rotate(45deg); }
+  .light.unseen::before { width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--ok); background: radial-gradient(circle, var(--ok) 0 2.5px, transparent 2.75px); }
+  .light.kept::before { width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--idle); }
+  .light.ended::before, .light.past::before { display: none; }
+  @keyframes sb-pulse { from { opacity: 1; } to { opacity: .35; } }
+  @media (prefers-reduced-motion: reduce) { .light.busy::before { animation: none; } }
+
+  .row .title { flex: 1 1 auto; min-width: 100px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .title.untitled { color: var(--dim); font-style: italic; }
+  .row.past .title { color: var(--faint); }
+  .row.archived .title, .row.archived .light { opacity: .6; }   /* id, time and the focus ring keep their contrast */
+  .row.muted .title { opacity: .6; }                            /* silent and uncounted, still in its place */
+  .row.ending .title { opacity: .55; }
   .row mark { background: color-mix(in srgb, var(--wait) 35%, transparent); color: inherit; border-radius: 2px; }
-
-  .actions { text-align: right; white-space: nowrap; }
-  .actions .age { color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; margin-right: 4px; }
-  .iconbtn {
-    background: none; border: none; color: var(--faint); font-size: 14px; padding: 2px 5px;
-    margin-left: 2px; line-height: 1; border-radius: 4px;
+  .wtag { flex: 0 1 72px; min-width: 0; color: var(--dim); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ctxn { flex: none; font-size: 11px; font-variant-numeric: tabular-nums; }
+  .ctxn.warn { color: var(--warn); }
+  .ctxn.crit { color: var(--crit); }
+  @container (max-width: 340px) { .row .ctxn { display: none; } }   /* the number stays in the tooltip and the details */
+  .mark { flex: none; display: inline-flex; width: 11px; color: var(--dim); }
+  .mark svg { width: 11px; height: 11px; }
+  .row .sid {
+    flex: none; background: none; border: none; border-radius: 3px; padding: 0; margin: 0; cursor: copy;
+    font: 11px/1 var(--mono); color: var(--dim); font-variant-numeric: tabular-nums;
   }
-  .iconbtn:hover { color: var(--text); background: var(--panel-2); border: none; }
-  .iconbtn.end:hover { color: var(--crit); }
-  .iconbtn.archive:hover, .iconbtn.unarchive:hover { color: var(--busy); }
-  .iconbtn.retitle:hover { color: var(--ok); }
-  .iconbtn.mute, .iconbtn.unmute { display: inline-flex; align-items: center; vertical-align: middle; }
-  .iconbtn.mute:hover, .iconbtn.unmute:hover { color: var(--busy); }
-  .iconbtn.confirm { color: var(--crit); font-size: 12px; font-weight: 600; background: color-mix(in srgb, var(--crit) 15%, transparent); }
-  .status { font-size: 12px; white-space: nowrap; }
-  .status .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; vertical-align: middle; background: var(--idle); }
-  .row.waiting .dot { background: var(--wait); }
-  .row.busy .dot { background: var(--busy); }
-  .row.unseen .dot { background: var(--ok); }
-  .waitfor { color: var(--wait); }
-  .row.busy .status span:last-child { color: var(--busy); }
-  .row.unseen .status span:last-child { color: var(--ok); }
-  .row.idle .status span:last-child { color: var(--dim); }
-  .ctx { font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums; }
+  .row .sid:hover { color: var(--text); text-decoration: underline; }
+  .tm { flex: none; position: relative; width: 24px; height: 24px; display: flex; align-items: center; justify-content: flex-end; }
+  .tm .age { font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .tm .age.note { position: absolute; right: 0; padding-left: 4px; background: var(--bg); color: var(--text); }
+  .row.copied .tm .age.note { color: var(--ok); }
+  .row.jumped .tm .age.note { color: var(--busy); }
+  .row.error .tm .age.note { color: var(--crit); }
+  .tm .more {
+    position: absolute; right: 0; top: 0; width: 24px; height: 24px; padding: 0; margin: 0; opacity: 0;   /* not hidden: a render gives the focus back to it */
+    background: none; border: none; border-radius: 4px; color: var(--text); font-size: 14px; line-height: 1;
+  }
+  .tm .more:hover { background: color-mix(in srgb, var(--text) 12%, transparent); }
+  .row:hover .tm .more, .row:focus-within .tm .more, .row.menu-open .tm .more { opacity: 1; }
+  .row:hover .tm .age:not(.note), .row:focus-within .tm .age:not(.note), .row.menu-open .tm .age:not(.note) { visibility: hidden; }
+  .row:hover .tm .age.note, .row:focus-within .tm .age.note, .row.menu-open .tm .age.note { right: 26px; }
+  .row .confirm {
+    flex: none; height: 20px; padding: 0 8px; border: none; border-radius: 4px; font-size: 11px; font-weight: 600;
+    color: var(--crit); background: color-mix(in srgb, var(--crit) 15%, transparent);
+  }
+  .row .rowerr { color: var(--crit); font-size: 11px; padding: 0 0 4px 15px; overflow-wrap: anywhere; }
+  .details { color: var(--dim); font-size: 11px; padding: 2px 0 6px 15px; line-height: 1.6; cursor: default; }
+  .details div { overflow-wrap: anywhere; }
+  .details .k { display: inline-block; min-width: 58px; color: var(--faint); margin-right: 4px; }
+  .details .copyval { background: none; border: none; padding: 0; margin: 0; color: inherit; font: inherit; cursor: copy; text-align: left; overflow-wrap: anywhere; }
+  .details .copyval:hover { color: var(--text); text-decoration: underline; }
+  .snips { color: var(--dim); font-size: 11.5px; padding: 0 0 4px 15px; }
+  .snips div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .bar { height: 4px; border-radius: 2px; background: #2a2f38; margin-top: 4px; overflow: hidden; }
   .bar > i { display: block; height: 100%; background: var(--ok); }
   .bar > i.warn { background: var(--warn); }
   .bar > i.crit { background: var(--crit); }
   .empty { color: var(--faint); font-size: 13px; padding: 6px 2px; }
 
-  @media (max-width: 720px) {
-    .row { grid-template-columns: 1fr auto; row-gap: 6px; }
-    .row.board { grid-template-columns: 22px 1fr auto; }
-    .row.board > .rail { grid-column: 1; grid-row: 1 / span 3; }
-    .row.board > .ctxw, .row.board > .actions { grid-column: 2 / -1; }
-    .status { justify-self: end; }
-    .ctx, .actions { grid-column: 1 / -1; }
-    .actions { text-align: left; }
-    .bar { max-width: 220px; }
+  /* the row menu: one element outside the lists, so a render never removes it */
+  #menu {
+    position: fixed; z-index: 20; width: 180px; max-height: calc(100vh - 16px); overflow-y: auto; padding: 4px 0;
+    background: var(--menu-bg); color: var(--menu-fg); border: 1px solid var(--line); border-radius: 5px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, .36); font-size: 12.5px;
   }
+  #menu[hidden] { display: none; }
+  #menu .mi {
+    display: flex; align-items: center; gap: 6px; width: 100%; text-align: left; background: none; border: none; border-radius: 0;
+    padding: 3px 10px; margin: 0; color: inherit; font: inherit; cursor: pointer;
+  }
+  #menu .mi .chk { width: 10px; flex: none; }
+  #menu .mi .lbl { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #menu .mi:hover, #menu .mi:focus { background: var(--menu-sel-bg); color: var(--menu-sel-fg); outline: none; }
+  #menu .mi[aria-disabled="true"] { opacity: .5; cursor: default; }
+  #menu .mi.danger:hover, #menu .mi.danger:focus { background: color-mix(in srgb, var(--crit) 35%, var(--menu-bg)); }
+  #menu .sep { height: 1px; background: var(--line); margin: 4px 0; }
 </style>
 </head>
 <body>
@@ -263,11 +294,13 @@
     <button id="notifyBtn">Enable</button>
   </div>
 
-  <div class="group results" id="g-results" style="display:none"><h2 id="h-results">Search results</h2><div id="l-results"></div></div>
+  <div class="group results" id="g-results" style="display:none"><h2 id="h-results">Search results</h2><div id="l-results" role="list"></div></div>
   <div class="filterline" id="filterline" style="display:none"></div>
   <div id="sections"></div>
-  <div class="group" id="g-archived" style="display:none"><h2>Archived</h2><div id="l-archived"></div></div>
+  <div class="group" id="g-archived" style="display:none"><h2>Archived</h2><div id="l-archived" role="list"></div></div>
 </div>
+<div id="menu" role="menu" tabindex="-1" hidden></div>
+<div id="live" class="sr" aria-live="polite"></div>
 
 <script>
 'use strict';
@@ -289,7 +322,6 @@ var SEARCH_PAUSE_MS = 400;     // typing searches every session by title after t
 var ORDER_PENDING_MS = 10000;   // a lock change or a switch holds its result until a snapshot agrees, at most this long (a lock change of the browser page: counted from the moment its request leaves)
 var LOCK_REPLY_MS = 30000;      // the browser page gives a lock request this long for its answer; then the request has failed
 var GRIP = '<svg width="10" height="16" viewBox="0 0 10 16" aria-hidden="true"><circle cx="3" cy="3" r="1.25" fill="currentColor"/><circle cx="7" cy="3" r="1.25" fill="currentColor"/><circle cx="3" cy="8" r="1.25" fill="currentColor"/><circle cx="7" cy="8" r="1.25" fill="currentColor"/><circle cx="3" cy="13" r="1.25" fill="currentColor"/><circle cx="7" cy="13" r="1.25" fill="currentColor"/></svg>';
-var LOCK_OFF = '<svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.2 7.2V5.1a2.8 2.8 0 0 1 5.3-1.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><rect x="3.4" y="7.2" width="9.2" height="6.4" rx="1.3" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>';
 var LOCK_ON = '<svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.2 7.2V5.1a2.8 2.8 0 0 1 5.6 0v2.1" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><rect x="3.4" y="7.2" width="9.2" height="6.4" rx="1.3" fill="currentColor"/></svg>';
 
 var state = {
@@ -306,6 +338,7 @@ var state = {
   pendingArchive: Object.create(null),      // sessionId -> until: an ended row archived with ⤓ leaves at once
   searchTimer: null,                        // the pause before typing runs the title search over every session
   drag: null,                               // { sid, key, over } while a handle is dragged; renders wait for dragend
+  pressing: 0,                              // when a pointer went down and is not up yet: renders wait, so the press still lands on what it pressed
   renderDue: false,
   filter: '',                               // typed text, re-applied on every render
   search: null,                             // { requestId, query, content, pending, result }
@@ -320,6 +353,9 @@ var state = {
   usageNote: null,                          // { text, until, warn } shown in the strip after a refresh
   noticeTimer: null,                        // hides the notice line again
   unarchiveWaiters: Object.create(null),    // sessionId -> callback for the unarchive reply (the browser copies after it)
+  menu: null,                               // { sid, list, at, opened, items } while a row's menu is open
+  menuToggle: null,                         // the session whose menu a press on its own ⋯ just closed
+  focusConfirm: null,                       // the session whose End? / Archive? takes the focus with the next render
 };
 
 function esc(s) {
@@ -521,40 +557,9 @@ function api(method, url, body, ms) {
 
 // -- rows --------------------------------------------------------------------------------
 
-function actionsHtml(s, opts) {
-  var pe = state.pendingEnd[s.sessionId];
-  var flash = state.flashes[s.sessionId];
-  var age = flash && flash.until > Date.now() ? flash.text : fmtAge(rowMinutes(s));
-  var html = '<span class="age">' + esc(age) + '</span>';
-  if (s.path || s.transcriptPath) html += '<button class="iconbtn steps" data-act="steps" title="Steps">≡</button>';
-  html += '<button class="iconbtn info" data-act="details" aria-expanded="' + (state.details[s.sessionId] ? 'true' : 'false') + '" title="details: full id, start, process, window, transcript">ⓘ</button>';
-  if (opts.endable || (opts.past && !s.live)) {
-    html += state.retitling[s.sessionId]
-      ? '<button class="iconbtn retitle" disabled title="asking for a title…">…</button>'
-      : '<button class="iconbtn retitle" data-act="retitle" title="Rename in Claude Code: a model suggests a title from the progress so far, you confirm or edit it">✎</button>';
-  }
-  if (opts.endable) {
-    var pm = state.pendingMute[s.sessionId];
-    var dis = pm && pm.until > Date.now() ? ' disabled' : '';
-    html += isMuted(s)
-      ? '<button class="iconbtn unmute" data-act="unmute"' + dis + ' title="Unmute: notify and count this session again"><svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8a4 4 0 0 0-4 4v2.7L2.6 11h10.8L12 8.5V5.8a4 4 0 0 0-4-4zM6.4 12.6a1.6 1.6 0 0 0 3.2 0" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M2.2 2.2l11.6 11.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button>'
-      : '<button class="iconbtn mute" data-act="mute"' + dis + ' title="Mute: no notifications and no count for this session"><svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8a4 4 0 0 0-4 4v2.7L2.6 11h10.8L12 8.5V5.8a4 4 0 0 0-4-4zM6.4 12.6a1.6 1.6 0 0 0 3.2 0" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg></button>';
-  }
-  if (opts.ended && !s.archived) html += '<button class="iconbtn archive" data-act="archivepast" title="Archive: off the board, and the transcript moves to the board\'s archive, so Claude Code\'s list drops it too (⤒ in the search brings it back)">⤓</button>';
-  if (boardArchived(s)) html += '<button class="iconbtn unarchive" data-act="unarchive" title="Unarchive: bring the transcript back and show this session on the board again">⤒</button>';
-  if (opts.endable) {
-    if (pe && pe.kind === 'pending') html += '<button class="iconbtn end" disabled title="' + (pe.archive ? 'archiving' : 'ending') + '">…</button>';
-    else if (pe && pe.kind === 'confirming' && pe.until > Date.now()) {
-      html += pe.archive
-        ? '<button class="iconbtn confirm" data-act="archive" title="click again to end this session and keep it off the board">Archive?</button>'
-        : '<button class="iconbtn confirm" data-act="end" title="click again to end this session and everything it started">End?</button>';
-    } else {
-      if (!s.archived) html += '<button class="iconbtn archive" data-act="archive" title="Archive: end this session and everything it started, and keep it off the board">⤓</button>';
-      html += '<button class="iconbtn end" data-act="end" title="End this session and everything it started">✕</button>';
-    }
-  }
-  return html;
-}
+var BELL_OFF = '<svg width="11" height="11" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8a4 4 0 0 0-4 4v2.7L2.6 11h10.8L12 8.5V5.8a4 4 0 0 0-4-4zM6.4 12.6a1.6 1.6 0 0 0 3.2 0" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M2.2 2.2l11.6 11.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
+var ARCHIVED_WORDS = { board: 'archived here', 'claude-code': 'archived in Claude Code', both: 'archived here and in Claude Code' };
+var LIST_IDS = { sec: 'sections', res: 'l-results', arc: 'l-archived' };   // the lists a row can stand in; a status id names its list
 
 /** "f8005c0d" from "Session f8005c0d", as Claude Code shows an id; any other query unchanged. */
 function idQuery(q) {
@@ -575,11 +580,64 @@ function copyHtml(v, what, cls) {
   return '<button class="copyval' + (cls ? ' ' + cls : '') + '" data-act="copyval" data-key="' + esc(what) + '" data-copy="' + esc(v) + '" title="click to copy the ' + what + '">' + esc(v) + '</button>';
 }
 
-/** The folded-out details of a row: full id, start, process, window, transcript; a click on a value copies it. */
-function detailsHtml(s, opts) {
+/** The light of a row: one word for its state, which picks its colour and its shape. */
+function lightOf(s, opts) {
+  var isLive = opts.past ? Boolean(s.live) : true;
+  if (!isLive) return opts.ended && s.kept ? 'kept' : opts.ended ? 'ended' : 'past';
+  return s.status === 'waiting' ? 'waiting' : s.status === 'busy' ? 'busy' : s.unseen ? 'unseen' : 'idle';
+}
+
+/** The state in words, without a time: the light's label. */
+function statusWords(s, light) {
+  if (light === 'waiting') return 'needs you: ' + (s.waitingFor || 'waiting');
+  return { busy: 'working', unseen: 'answered, not opened', idle: 'idle', kept: 'kept', ended: 'ended', past: 'past session' }[light];
+}
+
+/** "40s", "1m 40s", "2h 5m": how long something has been going on. */
+function fmtSpan(ms) {
+  var sec = Math.max(0, Math.round(ms / 1000));
+  if (sec < 60) return sec + 's';
+  var m = Math.floor(sec / 60);
+  if (m < 60) return m + 'm' + (sec % 60 ? ' ' + (sec % 60) + 's' : '');
+  var h = Math.floor(m / 60);
+  return h + 'h' + (m % 60 ? ' ' + (m % 60) + 'm' : '');
+}
+function snapNow() { return (state.data && Number(state.data.at)) || Date.now(); }
+function agoText(at) {
+  if (typeof at !== 'number' || !isFinite(at) || at <= 0) return '';
+  var m = Math.max(0, Math.round((snapNow() - at) / 60000));
+  return m < 1 ? 'just now' : fmtAge(m) + ' ago';
+}
+
+/** The status line: the state in words and since when, and the archive and mute flags. It heads the row's tooltip and is what a screen reader hears for the row. */
+function statusLine(s, light, muted) {
+  var now = snapNow(), line;
+  if (light === 'waiting') line = statusWords(s, light) + (s.statusUpdatedAt ? ' · waiting ' + fmtSpan(now - Number(s.statusUpdatedAt)) : '');
+  else if (light === 'busy') line = 'working' + (typeof s.workingSince === 'number' ? ' ' + fmtSpan(now - s.workingSince) : '');
+  else if (light === 'unseen') line = 'answered' + (s.unseenAt ? ' ' + agoText(Number(s.unseenAt)) : '') + ', not opened since';
+  else if (light === 'idle') line = 'idle' + (rowMinutes(s) ? ' ' + fmtAge(rowMinutes(s)) : '');
+  else if (light === 'kept') line = 'kept: it was running when its window closed; a click resumes it';
+  else line = statusWords(s, light) + (s.activityAt ? ' · last message ' + agoText(s.activityAt) : '');
+  var by = archivedBy(s);
+  if (by) line += ' · ' + ARCHIVED_WORDS[by];
+  if (muted) line += ' · muted';
+  return line;
+}
+
+/** The context as a number on the row: only at the save line (warn) and the compact line (crit); the full count is in the details. */
+function ctxNumber(s, limits, opts) {
+  if (opts.past || s.contextTokens == null || !limits.compact) return '';
+  var lvl = s.contextTokens >= limits.compact ? 'crit' : limits.save && s.contextTokens >= limits.save ? 'warn' : '';
+  if (!lvl) return '';
+  var pct = s.pct != null ? Math.round(s.pct) : Math.round(s.contextTokens / limits.compact * 100);
+  return '<span class="ctxn ' + lvl + '" title="context ' + esc(fmtTokens(s.contextTokens)) + ' of ' + esc(fmtTokens(limits.compact)) + (lvl === 'crit' ? ', at the compact line' : ', past the save line') + '">' + pct + '%</span>';
+}
+
+/** The folded-out details of a row: status, full id, agent, start, process, window, context, archive, transcript; a click on a value copies it. */
+function detailsHtml(s, opts, line, limits) {
   if (!state.details[s.sessionId]) return '';
-  var lines = ['<div><span class="k">id</span>' + copyHtml(s.sessionId, 'session id') + '</div>'];
-  if (s.name && s.name !== String(s.sessionId).slice(0, 8)) lines.push('<div><span class="k">agent</span>' + copyHtml(s.name, 'agent name') + '</div>');
+  var lines = ['<div><span class="k">status</span>' + esc(line) + '</div>', '<div><span class="k">id</span>' + copyHtml(s.sessionId, 'session id') + '</div>'];
+  if (s.name && s.name !== String(s.sessionId).slice(0, 8) && s.name !== s.title) lines.push('<div><span class="k">agent</span>' + copyHtml(s.name, 'agent name') + '</div>');
   var started = fmtStarted(s.startedAt);
   var facts = [];
   if (started) facts.push('<span class="k">started</span>' + esc(started));
@@ -587,6 +645,9 @@ function detailsHtml(s, opts) {
   if (s.window) facts.push('<span class="k">window</span>' + esc(s.window.label || ('window ' + s.window.id)));
   if (s.kind && s.kind !== 'interactive') facts.push('<span class="k">kind</span>' + esc(s.kind));
   if (facts.length) lines.push('<div>' + facts.join(' · ') + '</div>');
+  if (!opts.past && s.contextTokens != null) lines.push('<div><span class="k">context</span>' + esc(fmtTokens(s.contextTokens)) + (limits && limits.compact ? ' / ' + esc(fmtTokens(limits.compact)) : '') + '</div>');
+  var by = archivedBy(s);
+  if (by) lines.push('<div><span class="k">archived</span>' + { board: 'here', 'claude-code': 'in Claude Code', both: 'here and in Claude Code' }[by] + '</div>');
   var file = s.transcriptPath || s.path || '';
   if (file) lines.push('<div title="' + esc(file) + '"><span class="k">transcript</span>' + copyHtml(file, 'transcript path') + '</div>');
   return '<div class="details">' + lines.join('') + '</div>';
@@ -600,75 +661,80 @@ function copyText(sid, text) {
   } else window.prompt('Copy:', text);
 }
 
+/*
+ * One line per session:
+ *   [grip on hover][light] title ............ [ctx%] [lock] [mute] 8de2ac3e  3m
+ * The light's shape and colour carry the state; its label and the row's tooltip say it in words
+ * and since when. The id copies on click. The time gives way to ⋯ on hover and on focus; the menu
+ * (⋯, a right-click, Shift+F10) holds the actions. A confirm for End or Archive takes the place
+ * of the id and the time.
+ */
 function rowHtml(s, limits, opts) {
   opts = opts || {};
-  var isLive = opts.past ? s.live : true;
-  var cls = !isLive ? 'past' : s.status === 'waiting' ? 'waiting' : s.status === 'busy' ? 'busy' : s.unseen ? 'unseen' : 'idle';
-  var pe = state.pendingEnd[s.sessionId];
+  var sid = s.sessionId;
+  var isLive = opts.past ? Boolean(s.live) : true;
+  var light = lightOf(s, opts);
+  var cls = light === 'kept' || light === 'ended' || light === 'past' ? 'past' : light;
+  var pe = state.pendingEnd[sid];
   if (pe && pe.kind === 'pending') cls += ' ending';
   if (pe && pe.kind === 'error') cls += ' error';
   if (s.archived) cls += ' archived';
-  if (!opts.past && isMuted(s)) cls += ' muted';
-  var board = Boolean(opts.board);                    // a card with a place in its section: it gets the rail
+  var muted = !opts.past && isMuted(s);
+  if (muted) cls += ' muted';
+  var board = Boolean(opts.board);                    // a row with a place in its list: it gets the grip
   var locked = board && slotOf(s) !== null;
-  if (board) cls += ' board';
   if (locked) cls += ' locked';
-  var flash = state.flashes[s.sessionId];
-  if (flash && flash.until > Date.now()) cls += ' ' + flash.cls;
+  var fl = state.flashes[sid];
+  var flashing = Boolean(fl && fl.until > Date.now());
+  if (flashing) cls += ' ' + fl.cls;
+  var list = opts.list || 'sec';
+  var menuOpen = Boolean(state.menu && state.menu.sid === sid && state.menu.list === LIST_IDS[list]);
+  if (menuOpen) cls += ' menu-open';
 
-  var statusText = !isLive ? '<span>' + (opts.ended ? 'ended' : 'past') + '</span>'
-    : s.status === 'waiting' ? '<span class="waitfor">' + esc(s.waitingFor || 'waiting') + '</span>'
-    : s.unseen ? '<span title="the last answer ended and you have not opened the session since">unseen</span>'
-    : '<span>' + esc(s.status) + '</span>';
-
-  var ctx = '';
-  if (!opts.past) {
-    ctx = '<div class="ctx">' + fmtTokens(s.contextTokens);
-    if (s.contextTokens != null && limits.compact) {
-      var lvl = '';
-      if (s.contextTokens >= limits.compact) lvl = 'crit';
-      else if (limits.save && s.contextTokens >= limits.save) lvl = 'warn';
-      ctx += ' <span style="color:var(--faint)">/ ' + fmtTokens(limits.compact) + '</span></div>'
-        + '<div class="bar"><i class="' + lvl + '" style="width:' + (s.pct || 0) + '%"></i></div>';
-    } else ctx += '</div>';
-  } else {
-    ctx = '<div class="ctx">' + (s.folder && !opts.ended ? esc(s.folder) : '') + '</div>';   // an ended row's folder is on its sub line already
-  }
-
+  var line = statusLine(s, light, muted);
+  if (pe && pe.kind === 'error') line += ' · ' + (pe.message || 'failed');
   var h = heading(s);
-  var chips = '';
-  if (opts.past && !isLive && opts.ended && s.kept) chips += '<span class="chip kept" title="it was running when its window closed or restarted, so its card stays; a click resumes it, ⤓ puts it away">ended</span>';
-  else if (opts.past) chips += '<span class="chip' + (isLive ? ' live' : '') + '">' + (isLive ? 'live' : opts.ended ? 'ended' : 'past') + '</span>';
-  var by = archivedBy(s);
-  if (by === 'claude-code') chips += '<span class="chip archived" title="archived in Claude Code\'s sidebar; unarchive it there">archived in Claude Code</span>';
-  else if (by === 'both') chips += '<span class="chip archived" title="archived on the board and in Claude Code\'s sidebar; ⤒ clears the board\'s flag">archived here and in Claude Code</span>';
-  else if (by === 'board') chips += '<span class="chip archived" title="archived on the board; ⤒ or a click brings it back">archived</span>';
-  if (opts.past && !opts.ended && s.window) chips += '<span class="chip" title="VS Code window ' + esc(s.window.id) + '">' + esc(s.window.label || ('window ' + s.window.id)) + '</span>';   // live rows sit in their window's section
-  if (!opts.past && isMuted(s)) chips += '<span class="chip muted" title="muted: no notifications, not counted">muted</span>';
-  var agent = s.name && s.name !== s.title && s.name !== String(s.sessionId).slice(0, 8)
-    ? '<button class="agent" data-act="copyval" data-key="agent" data-copy="' + esc(s.name) + '" title="the agent name other Claude sessions use for this one; click to copy">' + esc(s.name) + '</button>' : '';
-  var sub = chips + agent + '<button class="sid" data-act="copyval" data-key="sid" data-copy="' + esc(s.sessionId) + '" title="' + esc(s.sessionId) + ' (click to copy)">Session ' + esc(String(s.sessionId).slice(0, 8)) + '</button>' + esc(shortCwd(s.cwd));   // a click on an id copies it
-  if (pe && pe.kind === 'error') sub = '<span style="color:var(--crit)">' + esc(pe.message || 'failed') + '</span> · ' + sub;
-
   var hint = !isLive ? 'click: resume this session (in this window when its folder is open here)'
-    : s.window ? 'click: open this session in VS Code' + (s.unseen ? ' (marks it seen)' : '') : 'no VS Code window found; click copies: claude --resume ' + s.sessionId;
-  if (board) hint += '; Alt+Up or Alt+Down moves and locks the card';
+    : s.window ? 'click: open this session in VS Code' + (s.unseen ? ' (marks it seen)' : '') : 'no VS Code window found; click copies: claude --resume ' + sid;
+  if (board) hint += '; Alt+Up or Alt+Down moves and locks the row';
+  hint += '; right-click or Shift+F10: its actions';
+  var tip = line + '\n' + (s.cwd || '') + (s.name ? '\n' + s.name : '') + '\n' + hint;
+  var stId = 'st-' + list + '-' + sid;
+
+  var marks = (locked ? '<span class="mark lock" title="locked: it keeps its place, the others sort around it">' + LOCK_ON + '</span>' : '')
+    + (muted ? '<span class="mark muted" title="muted: no notifications, not counted">' + BELL_OFF + '</span>' : '');
+  var tail;
+  if (confirmLive(pe)) {
+    tail = pe.archive
+      ? '<button class="confirm" data-act="archive" title="press again to end this session and keep it off the board; Escape keeps it">Archive?</button>'
+      : '<button class="confirm" data-act="end" title="press again to end this session and everything it started; Escape keeps it">End?</button>';
+  } else {
+    var note = flashing ? fl.text : pe && pe.kind === 'pending' ? (pe.archive ? 'archiving…' : 'ending…') : state.retitling[sid] ? 'naming…' : '';
+    var age = note ? '<span class="age note' + (flashing ? '' : ' busy') + '">' + esc(note) + '</span>' : '<span class="age">' + esc(fmtAge(rowMinutes(s))) + '</span>';
+    tail = '<button class="sid" data-act="copyval" data-key="sid" data-copy="' + esc(sid) + '" title="' + esc(sid) + ' (click to copy)">' + esc(String(sid).slice(0, 8)) + '</button>'
+      + '<span class="tm">' + age + '<button class="more" data-act="menu" aria-haspopup="menu" aria-expanded="' + (menuOpen ? 'true' : 'false') + '" aria-label="Actions" title="actions (right-click or Shift+F10)">⋯</button></span>';
+  }
 
   var snips = '';
   if (opts.past && s.snippets && s.snippets.length) {
     snips = '<div class="snips">' + s.snippets.map(function (t) { return '<div>' + markQuery(t, opts.query) + '</div>'; }).join('') + '</div>';
   }
 
-  return '<div class="row ' + cls + '" data-session="' + esc(s.sessionId) + '" data-live="' + (isLive ? '1' : '0') + '" data-archived="' + (s.archived ? '1' : '0') + '" data-board-archived="' + (boardArchived(s) ? '1' : '0') + '"'
+  return '<div class="row ' + cls + '" role="listitem" data-session="' + esc(sid) + '" data-live="' + (isLive ? '1' : '0') + '" data-past="' + (opts.past ? '1' : '0') + '" data-ended="' + (opts.ended ? '1' : '0') + '"'
+    + ' data-archived="' + (s.archived ? '1' : '0') + '" data-board-archived="' + (boardArchived(s) ? '1' : '0') + '"'
     + ' data-haswindow="' + (s.window ? '1' : '0') + '" data-muted="' + (isMuted(s) ? '1' : '0') + '" data-path="' + esc(s.path || s.transcriptPath || '') + '" data-cwd="' + esc(s.cwd || '') + '"'
-    + (board ? ' data-group="' + esc(sectionKey(s)) + '" tabindex="0"' : opts.past ? '' : ' tabindex="0"')
-    + ' title="' + esc(s.cwd) + (s.name ? '\n' + esc(s.name) : '') + '\n' + esc(hint) + '">'
-    + (board ? '<div class="rail"><span class="handle" draggable="true" title="drag to move this card; it is locked where you drop it (Alt+Up or Alt+Down with the keyboard)" aria-hidden="true">' + GRIP + '</span>'
-        + '<button class="lockbtn' + (locked ? ' on' : '') + '" data-act="lock" aria-pressed="' + (locked ? 'true' : 'false') + '" title="' + (locked ? 'Unlock: back into the order by time' : 'Lock: this card keeps its place, the others sort around it') + '">' + (locked ? LOCK_ON : LOCK_OFF) + '</button></div>' : '')
-    + '<div class="main"><div class="' + h.cls + '">' + (opts.past ? markQuery(h.text, opts.query) : esc(h.text)) + '</div><div class="sub">' + sub + '</div>' + detailsHtml(s, opts) + '</div>'
-    + '<div class="status"><span class="dot"></span>' + statusText + '</div>'
-    + '<div class="ctxw">' + ctx + '</div>'
-    + '<div class="actions">' + actionsHtml(s, { endable: isLive && !opts.past, past: Boolean(opts.past), ended: Boolean(opts.ended) }) + '</div>'
+    + (board ? ' data-group="' + esc(opts.group || sectionKey(s)) + '" tabindex="0"' : opts.past ? '' : ' tabindex="0"')
+    + ' aria-describedby="' + esc(stId) + '" title="' + esc(tip) + '">'
+    + '<div class="line">'
+    + (board ? '<span class="handle" draggable="true" title="drag to move this row; it is locked where you drop it (Alt+Up or Alt+Down with the keyboard)" aria-hidden="true">' + GRIP + '</span>' : '')
+    + '<span class="light ' + light + '" role="img" aria-label="' + esc(statusWords(s, light)) + '" title="' + esc(line) + '"></span>'
+    + '<span class="' + h.cls + '">' + (opts.past ? markQuery(h.text, opts.query) : esc(h.text)) + '</span>'
+    + (opts.tag ? '<span class="wtag" title="' + esc('VS Code window ' + opts.tag) + '">' + esc(opts.tag) + '</span>' : '')
+    + ctxNumber(s, limits, opts) + marks + tail
+    + '<span class="sr" id="' + esc(stId) + '">' + esc(line) + '</span>'
+    + '</div>'
+    + (pe && pe.kind === 'error' ? '<div class="rowerr">' + esc(pe.message || 'failed') + '</div>' : '')
+    + detailsHtml(s, opts, line, limits)
     + snips
     + '</div>';
 }
@@ -746,12 +812,32 @@ function openPast(el, sid) {
  *                 shows it with another pid (a resume); archiveError ──▶ error state for 6 s
  *   needs-force ──▶ modal (host) or confirm() (browser), then the same request with force
  */
-function startConfirm(sid, archive) {
+/*
+ * The confirm (End? / Archive?) takes the place of the id and the time. While its button has the
+ * focus it is `held` and does not run out; Enter or a click confirms, Escape, Tab or a press
+ * elsewhere keeps the session. A blur is no cancel: a poll's render replaces the button and
+ * restoreFocus gives the focus back to its replacement. Without the focus it ends after CONFIRM_MS.
+ */
+function confirmLive(pe) { return Boolean(pe) && pe.kind === 'confirming' && (Boolean(pe.held) || pe.until > Date.now()); }
+
+function startConfirm(sid, archive, fromMenu) {
   var pe = state.pendingEnd[sid];
-  if (pe && pe.kind === 'confirming' && pe.until > Date.now() && Boolean(pe.archive) === Boolean(archive)) { requestEnd(sid, false, archive); return; }
+  if (confirmLive(pe) && Boolean(pe.archive) === Boolean(archive)) { requestEnd(sid, false, archive); return; }
   state.pendingEnd[sid] = { kind: 'confirming', archive: Boolean(archive), until: Date.now() + CONFIRM_MS };
+  if (fromMenu) state.focusConfirm = sid;                  // from the menu the focus goes to the confirm
   render();
-  setTimeout(function () { var p = state.pendingEnd[sid]; if (p && p.kind === 'confirming' && p.until <= Date.now()) { delete state.pendingEnd[sid]; render(); } }, CONFIRM_MS + 50);
+  setTimeout(function () { var p = state.pendingEnd[sid]; if (p && p.kind === 'confirming' && !p.held && p.until <= Date.now()) { delete state.pendingEnd[sid]; render(); } }, CONFIRM_MS + 50);
+}
+
+/** A press anywhere but on a confirm keeps the session: every open confirm goes (drawn a moment later, so the press still lands on what it pressed). */
+function cancelConfirms(target) {
+  var on = target && target.closest ? target.closest('.row .confirm') : null;
+  var onSid = on ? on.closest('.row').getAttribute('data-session') : null;
+  var gone = false;
+  Object.keys(state.pendingEnd).forEach(function (sid) {
+    if (state.pendingEnd[sid].kind === 'confirming' && sid !== onSid) { delete state.pendingEnd[sid]; gone = true; }
+  });
+  if (gone) setTimeout(render, 250);
 }
 
 function requestEnd(sid, force, archive) {
@@ -1154,23 +1240,266 @@ function onRowClick(ev) {
   if (btn) {
     ev.stopPropagation();
     var act = btn.getAttribute('data-act');
-    if (act === 'lock') { toggleLock(sid); return; }
-    if (act === 'archivepast') { requestArchivePast(sid); return; }
-    if (act === 'steps') { openSteps(sid); return; }
-    if (act === 'details') { state.details[sid] = !state.details[sid]; render(); return; }
-    if (act === 'copyval') { copyText(sid, btn.getAttribute('data-copy') || ''); return; }
-    if (act === 'unarchive') { requestUnarchive(sid); return; }
-    if (act === 'retitle') { requestRetitle(sid); return; }
-    if (act === 'mute' || act === 'unmute') { requestMute(sid, act === 'mute'); return; }
-    if (act === 'end' || act === 'archive') { startConfirm(sid, act === 'archive'); return; }
+    if (act === 'menu') {
+      if (state.menuToggle === sid) { state.menuToggle = null; return; }   // the press on its own ⋯ closed it
+      openMenu(el, anchorOf(btn), ev.detail === 0);                          // Enter or Space on ⋯: the first item takes the focus
+      return;
+    }
+    runAction(act, sid, btn.getAttribute('data-copy'), false);
     return;
   }
-  if (ev.target.closest && ev.target.closest('.rail')) return;   // the rail moves and locks a card, it never opens the session
+  state.menuToggle = null;
+  if (ev.target.closest && ev.target.closest('.handle, .details')) return;   // the grip moves a row and the details are read and copied: neither opens the session
   if (el.getAttribute('data-live') === '1') {
     if (el.getAttribute('data-board-archived') === '1') requestUnarchive(sid);   // an explicit open brings a live archived session back
     openLive(el, sid);
   } else openPast(el, sid);                                                        // a past row: the host restores inside openPast
 }
+
+// -- the row menu ---------------------------------------------------------------------------
+
+/*
+ * ⋯, a right-click or Shift+F10 (the context-menu key) on a row ──▶ openMenu: state.menu = { sid, list }
+ *    the menu is one element outside the lists, so a poll's render leaves it (and the focus on an item) alone
+ *    an item ──▶ runMenuItem: the row is looked up again and the item is asked for again; one that no longer
+ *               applies does nothing and the notice line says why ──▶ runAction, the one switch the row's
+ *               own buttons (the id, the confirm) use too
+ *    Escape, Tab, a press outside, a scroll of the page, a blur, or its row leaving the page close it
+ */
+var SEP = { sep: true };
+
+/** The session a row on the page stands for: from the snapshot, or from the search result its list shows. */
+function rowFor(sid, listId) {
+  if (listId === 'l-results') return searchRow(sid) || null;
+  var d = state.data || {};
+  var all = [].concat(d.sessions || [], d.ended || [], d.archivedEnded || []);
+  for (var i = 0; i < all.length; i++) if (all[i].sessionId === sid) return all[i];
+  return null;
+}
+function rowEl(sid, listId) {
+  var list = document.getElementById(listId);
+  return list ? list.querySelector('.row[data-session="' + sid + '"]') : null;
+}
+/** What kind of row an element is: the same facts rowHtml was given. */
+function rowOpts(el) {
+  var past = el.getAttribute('data-past') === '1';
+  return { past: past, ended: el.getAttribute('data-ended') === '1', board: Boolean(el.getAttribute('data-group')), endable: el.getAttribute('data-live') === '1' && !past };
+}
+
+/** What a row's menu offers, in its order, under the conditions the row's buttons had before. */
+function menuItems(s, o) {
+  var sid = s.sessionId, items = [];
+  if (s.path || s.transcriptPath) items.push({ act: 'steps', label: 'Steps', title: 'the steps of this session, in an editor tab' });
+  items.push({ act: 'details', label: state.details[sid] ? 'Hide details' : 'Details', title: 'status, full id, start, process, window, context, transcript' });
+  items.push({ act: 'copyval', label: 'Copy id', payload: sid, title: sid });
+  items.push(SEP);
+  if (o.endable || (o.past && !s.live)) {
+    items.push(state.retitling[sid]
+      ? { act: 'retitle', label: 'Asking for a title…', disabled: true }
+      : { act: 'retitle', label: 'Rename…', title: 'rename in Claude Code: a model suggests a title from the progress so far, you confirm or edit it' });
+  }
+  if (o.board) items.push(slotOf(s) !== null
+    ? { act: 'lock', label: 'Unlock', title: 'back into the order by time' }
+    : { act: 'lock', label: 'Lock in place', title: 'this row keeps its place, the others sort around it' });
+  if (o.endable) {
+    var pm = state.pendingMute[sid];
+    var busy = Boolean(pm && pm.until > Date.now());
+    items.push(isMuted(s)
+      ? { act: 'unmute', label: 'Unmute', disabled: busy, title: 'notify and count this session again' }
+      : { act: 'mute', label: 'Mute', disabled: busy, title: 'no notifications and no count for this session' });
+  }
+  items.push(SEP);
+  if (o.ended && !s.archived) items.push({ act: 'archivepast', label: 'Archive', title: 'off the board, and the transcript moves to the board\'s archive, so Claude Code\'s list drops it too (Unarchive in the search brings it back)' });
+  if (boardArchived(s)) items.push({ act: 'unarchive', label: 'Unarchive', title: 'bring the transcript back and show this session on the board again' });
+  if (o.endable) {
+    var pe = state.pendingEnd[sid];
+    var ending = Boolean(pe && pe.kind === 'pending');
+    if (!s.archived) items.push({ act: 'archive', label: 'Archive', danger: true, disabled: ending, title: 'end this session and everything it started, and keep it off the board' });
+    items.push({ act: 'end', label: ending ? (pe.archive ? 'Archiving…' : 'Ending…') : 'End session', danger: true, disabled: ending, title: 'end this session and everything it started' });
+  }
+  // no separator at an end or next to another
+  return items.filter(function (it, i, all) { return !it.sep || (i > 0 && i < all.length - 1 && !all[i - 1].sep); })
+    .filter(function (it, i, all) { return !it.sep || i < all.length - 1; });
+}
+
+/** Where the menu goes: under the ⋯ it came from (right edges aligned), or at the pointer. */
+function anchorOf(el) { var r = el.getBoundingClientRect(); return { right: r.right, y: r.bottom, top: r.top }; }
+
+function openMenu(el, at, keyboard) {
+  var listEl = el.closest('#sections, #l-archived, #l-results');
+  if (!listEl) return;
+  var sid = el.getAttribute('data-session');
+  if (!rowFor(sid, listEl.id)) return;
+  closeMenu(false);
+  state.menu = { sid: sid, list: listEl.id, at: at, opened: Date.now(), items: null, scrollX: window.scrollX, scrollY: window.scrollY };
+  el.classList.add('menu-open');
+  var more = el.querySelector('[data-act="menu"]');
+  if (more) more.setAttribute('aria-expanded', 'true');
+  drawMenu(keyboard ? 0 : -1);
+}
+
+function drawMenu(focusIndex) {
+  var m = state.menu;
+  if (!m) return;
+  var el = rowEl(m.sid, m.list), s = rowFor(m.sid, m.list);
+  if (!el || !s) { closeMenu(false); return; }
+  m.items = menuItems(s, rowOpts(el));
+  var html = '';
+  m.items.forEach(function (it, i) {
+    if (it.sep) { html += '<div class="sep" role="separator"></div>'; return; }
+    html += '<button type="button" class="mi' + (it.danger ? ' danger' : '') + '" role="menuitem" tabindex="-1" data-i="' + i + '" data-act="' + esc(it.act) + '"'
+      + (it.disabled ? ' aria-disabled="true"' : '') + (it.title ? ' title="' + esc(it.title) + '"' : '') + '>'
+      + '<span class="chk">' + (it.checked ? '✓' : '') + '</span><span class="lbl">' + esc(it.label) + '</span></button>';
+  });
+  var menu = document.getElementById('menu');
+  menu.innerHTML = html;
+  menu.setAttribute('aria-label', 'Actions: ' + heading(s).text);
+  menu.hidden = false;
+  placeMenu();
+  var buttons = menu.querySelectorAll('.mi');
+  if (focusIndex >= 0 && buttons.length) {
+    var b = buttons[Math.min(focusIndex, buttons.length - 1)];
+    b.tabIndex = 0;
+    b.focus({ preventScroll: true });
+  } else menu.focus({ preventScroll: true });             // a pointer opened it: the arrow keys still work
+}
+
+/** 180 px wide, inside the view with 4 px to spare; flipped above when there is no room below; its own scroll when taller than the view. */
+function placeMenu() {
+  var m = state.menu, menu = document.getElementById('menu');
+  if (!m) return;
+  menu.style.left = '0px';
+  menu.style.top = '0px';
+  var w = menu.offsetWidth, h = menu.offsetHeight;
+  var vw = document.documentElement.clientWidth, vh = window.innerHeight;
+  var at = m.at || { x: 0, y: 0 };
+  var x = at.right != null ? at.right - w : at.x;
+  var y = at.y, above = (at.top != null ? at.top : at.y) - h;
+  if (y + h > vh - 4 && above >= 4) y = above;
+  y = Math.max(4, Math.min(y, vh - h - 4));
+  x = Math.max(4, Math.min(x, vw - w - 4));
+  menu.style.left = x + 'px';
+  menu.style.top = y + 'px';
+}
+
+/** Close the menu; `focus` gives the focus back to its row ('row'), to the row's ⋯ ('more'), or leaves it ('none'). */
+function closeMenu(focus) {
+  var m = state.menu;
+  if (!m) return;
+  state.menu = null;
+  var menu = document.getElementById('menu');
+  var inMenu = menu.contains(document.activeElement);
+  menu.hidden = true;
+  menu.innerHTML = '';
+  var el = rowEl(m.sid, m.list);
+  if (!el) return;
+  el.classList.remove('menu-open');
+  var more = el.querySelector('[data-act="menu"]');
+  if (more) more.setAttribute('aria-expanded', 'false');
+  var to = focus === 'more' ? more : focus === 'row' || (focus !== 'none' && inMenu) ? (el.hasAttribute('tabindex') ? el : more) : null;
+  if (to && to.focus) to.focus({ preventScroll: true });
+}
+
+function runMenuItem(i) {
+  var m = state.menu;
+  if (!m || !m.items) return;
+  var it = m.items[i];
+  if (!it || it.sep || it.disabled) return;
+  var sid = m.sid;
+  var el = rowEl(sid, m.list), s = rowFor(sid, m.list);
+  var now = el && s ? menuItems(s, rowOpts(el)) : [];
+  var still = now.filter(function (x) { return x.act === it.act && !x.disabled; })[0];
+  closeMenu(it.act === 'end' || it.act === 'archive' ? 'none' : 'row');
+  if (!still) { notice('“' + it.label + '” no longer applies to this session'); return; }
+  runAction(still.act, sid, still.payload, true);
+}
+
+/** The one switch of the row actions: the menu's items and the row's own buttons (the id, the confirm) all come here. */
+function runAction(act, sid, payload, fromMenu) {
+  if (act === 'lock') { toggleLock(sid); return; }
+  if (act === 'archivepast') { requestArchivePast(sid); return; }
+  if (act === 'steps') { openSteps(sid); return; }
+  if (act === 'details') { state.details[sid] = !state.details[sid]; render(); return; }
+  if (act === 'copyval') { copyText(sid, payload || ''); return; }
+  if (act === 'unarchive') { requestUnarchive(sid); return; }
+  if (act === 'retitle') { requestRetitle(sid); return; }
+  if (act === 'mute' || act === 'unmute') { requestMute(sid, act === 'mute'); return; }
+  if (act === 'end' || act === 'archive') { startConfirm(sid, act === 'archive', fromMenu); return; }
+}
+
+(function wireMenu() {
+  var menu = document.getElementById('menu');
+  menu.addEventListener('click', function (ev) {
+    ev.stopPropagation();
+    var b = ev.target.closest ? ev.target.closest('.mi') : null;
+    if (b) runMenuItem(Number(b.getAttribute('data-i')));
+  });
+  menu.addEventListener('keydown', function (ev) {
+    if (!state.menu) return;
+    var buttons = Array.prototype.slice.call(menu.querySelectorAll('.mi'));
+    var cur = buttons.indexOf(document.activeElement);
+    var move = function (to) {
+      if (!buttons.length) return;
+      to = (to + buttons.length) % buttons.length;
+      buttons.forEach(function (b, k) { b.tabIndex = k === to ? 0 : -1; });
+      buttons[to].focus({ preventScroll: true });
+      buttons[to].scrollIntoView({ block: 'nearest' });
+    };
+    if (ev.key === 'ArrowDown') { ev.preventDefault(); move(cur + 1); }
+    else if (ev.key === 'ArrowUp') { ev.preventDefault(); move(cur < 0 ? buttons.length - 1 : cur - 1); }
+    else if (ev.key === 'Home') { ev.preventDefault(); move(0); }
+    else if (ev.key === 'End') { ev.preventDefault(); move(buttons.length - 1); }
+    else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); closeMenu('row'); }
+    else if (ev.key === 'Tab') closeMenu('more');            // the focus then moves on from the row, as Tab does
+    else if ((ev.key === 'Enter' || ev.key === ' ') && cur >= 0) { ev.preventDefault(); runMenuItem(Number(buttons[cur].getAttribute('data-i'))); }
+  });
+  // a press outside closes it; a press on its own ⋯ closes it too, and the click that follows must not open it again
+  document.addEventListener('pointerdown', function (ev) {
+    var t = ev.target;
+    state.pressing = Date.now();
+    state.menuToggle = null;
+    if (state.menu && !(t.closest && t.closest('#menu'))) {
+      var more = t.closest ? t.closest('[data-act="menu"]') : null;
+      var row = more ? more.closest('.row[data-session]') : null;
+      state.menuToggle = row && row.getAttribute('data-session') === state.menu.sid ? state.menu.sid : null;
+      closeMenu('none');
+    }
+    cancelConfirms(t);
+  }, true);
+  // a scroll of the page closes it; a scroll event that comes late for a move made before it opened does not
+  document.addEventListener('scroll', function (ev) {
+    var m = state.menu;
+    if (!m || (ev.target && ev.target.closest && ev.target.closest('#menu'))) return;
+    if (ev.target === document && window.scrollX === m.scrollX && window.scrollY === m.scrollY) return;
+    closeMenu('none');
+  }, true);
+  // the release: what waited for it is drawn after the click it belongs to
+  var released = function () {
+    if (!state.pressing) return;
+    state.pressing = 0;
+    if (state.renderDue && !state.drag) setTimeout(function () { if (state.renderDue && !state.pressing && !state.drag) { state.renderDue = false; render(); } }, 0);
+  };
+  document.addEventListener('pointerup', released, true);
+  document.addEventListener('pointercancel', released, true);
+  window.addEventListener('blur', function () { released(); closeMenu('none'); });
+  window.addEventListener('resize', function () { if (state.menu) placeMenu(); });
+  // the context-menu key or Shift+F10 on a focused row
+  document.addEventListener('keydown', function (ev) {
+    if (!(ev.key === 'ContextMenu' || (ev.shiftKey && ev.key === 'F10'))) return;
+    var el = document.activeElement && document.activeElement.closest ? document.activeElement.closest('.row[data-session]') : null;
+    if (!el) return;
+    ev.preventDefault();
+    var more = el.querySelector('[data-act="menu"]');
+    openMenu(el, anchorOf(more || el), true);
+  });
+  document.addEventListener('contextmenu', function (ev) {
+    var el = ev.target.closest ? ev.target.closest('.row[data-session]') : null;
+    if (!el || ev.target.closest('.details')) return;           // the details keep the browser's own menu, for copying text
+    ev.preventDefault();
+    if (state.menu && state.menu.sid === el.getAttribute('data-session') && Date.now() - state.menu.opened < 400) return;   // the key that opened it sends this too
+    openMenu(el, { x: ev.clientX, y: ev.clientY }, false);
+  });
+})();
 
 // -- search -------------------------------------------------------------------------------
 
@@ -1333,12 +1662,12 @@ function sectionHead(sec, label, count, thisWindow) {
 function sectionHtml(sec, limits) {
   var folded = isFolded(sec.key) && !state.filter;
   var cls = 'group section' + (folded ? ' folded' : '') + (sec.waiting ? ' waiting' : sec.unseen ? ' unseen' : '') + (sec.thisWindow ? ' here' : '');
-  var body = sec.shown.map(function (s) { return s.live === false ? rowHtml(s, limits, { past: true, ended: true, board: true }) : rowHtml(s, limits, { board: true }); }).join('')   // the placed rows, running and ended in one list
-    + sec.archived.map(function (s) { return s.status === 'ended' ? rowHtml(s, limits, { past: true, ended: true }) : rowHtml(s, limits); }).join('');   // then the archived ones that show here
+  var body = sec.shown.map(function (s) { return s.live === false ? rowHtml(s, limits, { past: true, ended: true, board: true, list: 'sec' }) : rowHtml(s, limits, { board: true, list: 'sec' }); }).join('')   // the placed rows, running and ended in one list
+    + sec.archived.map(function (s) { return s.status === 'ended' ? rowHtml(s, limits, { past: true, ended: true, list: 'sec' }) : rowHtml(s, limits, { list: 'sec' }); }).join('');   // then the archived ones that show here
   var running = sec.shown.filter(function (s) { return s.live !== false; }).length;
   var endedCount = sec.shown.length - running;
   var count = running + (endedCount ? ' + ' + endedCount + ' ended' : '') + (sec.archived.length ? ' + ' + sec.archived.length + ' archived' : '');
-  return '<div class="' + cls + '" data-section="' + esc(sec.key) + '">' + sectionHead(sec, sec.label, count, sec.thisWindow) + '<div class="section-body">' + body + '</div></div>';
+  return '<div class="' + cls + '" data-section="' + esc(sec.key) + '">' + sectionHead(sec, sec.label, count, sec.thisWindow) + '<div class="section-body" role="list">' + body + '</div></div>';
 }
 
 /** Where every row of the sections sits before a render, by session id. */
@@ -1389,8 +1718,12 @@ function restoreFocus(f) {
   }
 }
 
+var PRESS_HOLD_MS = 2000;                                  // a press that never reports its release holds renders no longer than this
+
 function render() {
   if (state.drag) { state.renderDue = true; return; }     // never replace the DOM under a drag; dragend renders
+  // nor between a press and its click: a poll that replaced the button under the pointer would eat the click
+  if (state.pressing && Date.now() - state.pressing < PRESS_HOLD_MS) { state.renderDue = true; return; }
   var tops = rowTops();
   var focus = focusedInRow();
   var data = state.data;
@@ -1429,7 +1762,7 @@ function render() {
     if (r) {
       if (r.partial) html += '<div class="empty" style="color:var(--warn)">Partial results: ' + esc(r.partialReason || 'some transcripts could not be searched') + (r.skipped ? ' · ' + r.skipped + ' unmatched files skipped' : '') + '</div>';
       if (r.content && r.rgAvailable === false) html += '<div class="empty" style="color:var(--warn)">ripgrep (rg) not found; title search only.</div>';
-      html += extra.length ? extra.map(function (s) { return rowHtml(s, limits, { past: true, query: r.query }); }).join('')
+      html += extra.length ? extra.map(function (s) { return rowHtml(s, limits, { past: true, query: r.query, list: 'res' }); }).join('')
         : '<div class="empty">' + (above ? 'Every match is on the board above.' : 'No session matches “' + esc(r.query) + '”.') + '</div>';
     }
     document.getElementById('l-results').innerHTML = html;
@@ -1458,12 +1791,24 @@ function render() {
   var archived = g.archived;
   var archivedHtml = '';
   if (archived.length) {
-    if (state.showArchived) archivedHtml += archived.map(function (s) { return rowHtml(s, limits); }).join('');
+    if (state.showArchived) archivedHtml += archived.map(function (s) { return rowHtml(s, limits, { list: 'arc' }); }).join('');
     archivedHtml += '<div class="empty"><button id="toggleArchived" data-act="archived">' + (state.showArchived ? 'Hide' : 'Show') + ' ' + archived.length + ' archived</button></div>';
   }
   document.getElementById('g-archived').style.display = archived.length ? '' : 'none';
   document.getElementById('l-archived').innerHTML = archivedHtml;
   restoreFocus(focus);
+  if (state.focusConfirm) {
+    var fsid = state.focusConfirm;
+    state.focusConfirm = null;
+    var cb = document.querySelector('.row[data-session="' + fsid + '"] .confirm');
+    if (cb) {
+      cb.focus({ preventScroll: true });
+      var fpe = state.pendingEnd[fsid];
+      if (fpe && document.activeElement === cb) fpe.held = true;   // also where the window has no focus to send focusin
+      document.getElementById('live').textContent = 'Press Enter to ' + (cb.getAttribute('data-act') === 'archive' ? 'archive' : 'end') + ' it, Escape to keep it';
+    }
+  }
+  if (state.menu && !rowEl(state.menu.sid, state.menu.list)) closeMenu('none');
   glide(tops);
 }
 
@@ -1547,7 +1892,22 @@ qEl.addEventListener('keydown', function (ev) {
   if (ev.key === 'Enter') { ev.preventDefault(); startSearch(); }
   if (ev.key === 'Escape') { ev.preventDefault(); clearSearch(); }
 });
-document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape' && state.search) clearSearch(); });
+// a focused confirm: held while it has the focus; Escape keeps the session (the focus back on its row), Tab too (the focus moves on)
+document.addEventListener('focusin', function (ev) {
+  var b = ev.target && ev.target.closest ? ev.target.closest('.row .confirm') : null;
+  if (!b) return;
+  var pe = state.pendingEnd[b.closest('.row').getAttribute('data-session')];
+  if (pe && pe.kind === 'confirming') pe.held = true;
+});
+document.addEventListener('keydown', function (ev) {
+  var b = ev.target && ev.target.closest ? ev.target.closest('.row .confirm') : null;
+  if (!b || (ev.key !== 'Escape' && ev.key !== 'Tab')) return;
+  delete state.pendingEnd[b.closest('.row').getAttribute('data-session')];
+  document.getElementById('live').textContent = '';
+  if (ev.key === 'Escape') { ev.preventDefault(); render(); }
+  else setTimeout(render, 0);                              // the focus moves on first
+});
+document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape' && state.search && !ev.defaultPrevented) clearSearch(); });
 
 // Alt+Up / Alt+Down on a focused card moves it one place and locks it there; the card keeps the focus across the re-render.
 document.addEventListener('keydown', function (ev) {
@@ -1559,7 +1919,7 @@ document.addEventListener('keydown', function (ev) {
   if (moveByOne(sid, ev.key === 'ArrowUp' ? -1 : 1)) refocus(sid);
 });
 
-// The grip on the rail is the only draggable element; a drop lands on a card of the same section (data-group), anywhere else is refused.
+// The grip is the only draggable element; a drop lands on a row of the same list (data-group), anywhere else is refused.
 document.addEventListener('dragstart', function (ev) {
   var h = ev.target.closest ? ev.target.closest('.handle') : null;
   var row = h ? h.closest('.row[data-session]') : null;

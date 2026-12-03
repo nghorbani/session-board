@@ -27,6 +27,7 @@ const A = 'aaaaaaaa-1111-4111-8111-111111111111';
 const B = 'bbbbbbbb-2222-4222-8222-222222222222';
 const P = 'cccccccc-3333-4333-8333-333333333333';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const NL = String.fromCharCode(10);
 
 // One "now" per test for the fixtures. Rows built a moment apart with the same ago() must carry the
 // same time, or the clock ticking between two of them decides their order instead of the test.
@@ -44,7 +45,13 @@ function snapshotOf(sessions, extra) {
 
 // -- fake API ----------------------------------------------------------------------------
 
-const fake = { snapshot: snapshotOf([]), end: () => ({ status: 200, body: { ok: true, code: 'ended' } }), unarchive: () => ({ status: 200, body: { ok: true, restoredTo: null } }), suggest: () => ({ status: 200, body: { ok: true, title: 'Suggested by model' } }), title: (id, t) => ({ status: 200, body: { ok: true, title: t } }), mute: () => ({ status: 200, body: { ok: true, muted: true } }), unmute: () => ({ status: 200, body: { ok: true, muted: false } }), search: { rows: [] }, calls: [] };
+/** A title write as the server does it: the next snapshot reads the new title back. */
+function titleWritten(id, t) {
+  const r = ((fake.snapshot && fake.snapshot.sessions) || []).find((x) => x.sessionId === id);
+  if (r) r.title = t;
+  return { status: 200, body: { ok: true, title: t } };
+}
+const fake = { snapshot: snapshotOf([]), end: () => ({ status: 200, body: { ok: true, code: 'ended' } }), unarchive: () => ({ status: 200, body: { ok: true, restoredTo: null } }), suggest: () => ({ status: 200, body: { ok: true, title: 'Suggested by model' } }), title: (id, t) => titleWritten(id, t), mute: () => ({ status: 200, body: { ok: true, muted: true } }), unmute: () => ({ status: 200, body: { ok: true, muted: false } }), search: { rows: [] }, calls: [] };
 const locksOk = () => ({ status: 200, body: { ok: true, set: 0, moved: 0, cleared: 0 } });
 fake.locks = locksOk;
 fake.show = (v) => ({ status: 200, body: { ok: true, show: v } });
@@ -126,8 +133,8 @@ const SAMPLE = `(function () {
     sections: q('#sections > .section').map(function (sec) { var rowsOf = function (el) { return Array.prototype.slice.call(el.querySelectorAll(':scope > .section-body > .row[data-session]')).map(function (r) { return r.getAttribute('data-session'); }); }; var h = sec.querySelector(':scope > .section-head .fold'); var b = h.querySelector('.badge'); var t = sec.querySelector(':scope > .section-body > .empty > button[data-act="stale"]'); return { key: sec.getAttribute('data-section'), label: h.querySelector('.label').textContent, here: !!h.querySelector('.chip.here'), expanded: h.getAttribute('aria-expanded'), folded: sec.classList.contains('folded'), badge: b ? b.textContent : null, tone: b ? (b.classList.contains('wait') ? 'wait' : 'unseen') : null, n: h.querySelector('.n').textContent, rows: rowsOf(sec), stale: t ? t.textContent : null, groups: sec.querySelectorAll('.section .section').length }; }),
     title: document.title,
     locked: q('.row.locked[data-session]').map(function (r) { return r.getAttribute('data-session'); }),
-    lockButtons: q('.row .lockbtn').length,
-    pressedLocks: q('.row .lockbtn[aria-pressed="true"]').length,
+    placed: q('#sections .row[data-group]').length,
+    lockMarks: q('.row .mark.lock').length,
     ages: q('#sections .row[data-session]').map(function (r) { var a = r.querySelector('.age'); return r.getAttribute('data-session') + '=' + (a ? a.textContent : ''); }),
     sortSwitch: document.getElementById('sortMode') !== null,
     posted: window.__posted || null,
@@ -136,36 +143,36 @@ const SAMPLE = `(function () {
     focusedIn: (function () { var e = document.activeElement; var r = e && e.closest ? e.closest('.row[data-session]') : null; return r ? r.getAttribute('data-session') : null; })(),
     focusedAct: document.activeElement && document.activeElement.getAttribute ? document.activeElement.getAttribute('data-act') : null,
     dropMarks: q('.row.drop-before, .row.drop-after').length,
-    muteBusy: q('.iconbtn.mute:disabled, .iconbtn.unmute:disabled').length,
-    unmuteOn: q('.row[data-session]').filter(function (r) { return r.querySelector('.iconbtn.unmute'); }).map(function (r) { return r.getAttribute('data-session'); }),
     mutedRows: q('.row.muted[data-session]').map(function (r) { return r.getAttribute('data-session'); }),
-    mutedChips: q('.row .chip.muted').length,
-    actionsOverflow: q('.row .actions').filter(function (a) { return a.scrollWidth > a.clientWidth; }).length,
-    actionKinds: q('.row[data-session]').map(function (r) { return r.getAttribute('data-session') + '=' + Array.prototype.slice.call(r.querySelectorAll('.actions button[data-act]')).map(function (b) { return b.getAttribute('data-act'); }).join(','); }),
+    muteMarks: q('.row .mark.muted').length,
+    lineOverflow: q('.row .line').filter(function (l) { return l.scrollWidth > l.clientWidth + 1; }).length,
     notes: window.__notes || null,
     titles: q('.row[data-session]').map(function (r) { var t = r.querySelector('.title'); return r.getAttribute('data-session') + '=' + (t ? t.textContent : ''); }),
-    statusWords: q('.row[data-session]').map(function (r) { var t = r.querySelector('.status span:last-child'); return r.getAttribute('data-session') + '=' + (t ? t.textContent : ''); }),
-    retitleBusy: q('.iconbtn.retitle:disabled').length,
+    statusWords: q('.row[data-session]').map(function (r) { var t = r.querySelector('.light'); return r.getAttribute('data-session') + '=' + (t ? t.getAttribute('aria-label') : ''); }),
+    statusLines: q('.row[data-session]').map(function (r) { var t = r.querySelector('.sr'); return r.getAttribute('data-session') + '=' + (t ? t.textContent : ''); }),
+    lights: q('.row[data-session]').map(function (r) { var t = r.querySelector('.light'); return r.getAttribute('data-session') + '=' + (t ? t.className.replace('light ', '') : ''); }),
+    retitleBusy: q('.row .age.busy').filter(function (a) { return a.textContent === 'naming…'; }).length,
     counts: (text('#counts') || '').replace(/\\s+/g, ' ').trim(),
     toggleArchived: text('#toggleArchived'),
-    confirmText: text('.row .iconbtn.confirm'),
-    errorText: text('.row.error .sub span'),
-    chips: q('.row .chip.archived').length,
-    chipTexts: q('.row[data-session]').map(function (r) { var c = r.querySelector('.chip.archived'); return r.getAttribute('data-session') + '=' + (c ? c.textContent : ''); }),
-    unarchiveOn: q('.row[data-session]').filter(function (r) { return r.querySelector('.iconbtn.unarchive'); }).map(function (r) { return r.getAttribute('data-session'); }),
+    confirmText: text('.row .confirm'),
+    errorText: text('.row .rowerr'),
+    archivedSaid: q('.row .sr').filter(function (t) { return /archived/.test(t.textContent); }).length,
+    archivedWords: q('.row[data-session]').map(function (r) { var t = r.querySelector('.sr'); var m = t ? /archived[^·]*/.exec(t.textContent) : null; return r.getAttribute('data-session') + '=' + (m ? m[0].trim() : ''); }),
     paths: q('.row[data-session]').map(function (r) { return r.getAttribute('data-session') + '=' + r.getAttribute('data-path'); }),
     notice: (function () { var e = document.getElementById('notice'); return e && e.classList.contains('show') ? e.textContent : null; })(),
     dimmed: q('.row.archived').length,
     pendingEnd: JSON.parse(JSON.stringify(state.pendingEnd)),
     copied: window.__copied || null,
     filterline: (function () { var e = document.getElementById('filterline'); return e && e.style.display !== 'none' ? e.textContent : null; })(),
-    agents: q('.row[data-session] .agent').map(function (a) { return a.closest('.row').getAttribute('data-session') + '=' + a.textContent; }),
+    agents: q('.row[data-session] .details [data-key="agent name"]').map(function (a) { return a.closest('.row').getAttribute('data-session') + '=' + a.textContent; }),
+    menuOpen: state.menu ? state.menu.sid : null,
+    menuItems: q('#menu .mi').map(function (b) { return b.getAttribute('data-act') + (b.getAttribute('aria-disabled') === 'true' ? ':off' : ''); }),
     prompts: window.__prompts || [],
     showSwitch: (function () { var b = document.querySelector('#showMode button[aria-pressed="true"]'); return b && document.getElementById('showMode').style.display !== 'none' ? b.getAttribute('data-show') : null; })(),
     endedRows: q('#sections .row.past[data-session]').map(function (r) { return r.getAttribute('data-session'); }),
     archivedInSections: q('#sections .row[data-archived="1"]').map(function (r) { return r.getAttribute('data-session'); }),
     archivedGroup: document.getElementById('g-archived').style.display !== 'none',
-    copyButtons: q('.row .iconbtn.copy').length,
+    copyButtons: q('[data-act="copy"]').length,
     heads: q('#sections > .section > .section-head .n').map(function (n) { return n.textContent; }),
     sids: q('.row[data-session] .sid').map(function (b) { return b.closest('.row').getAttribute('data-session') + '=' + b.textContent; }),
     details: q('.row[data-session] .details').map(function (d) { return d.closest('.row').getAttribute('data-session') + '=' + d.textContent; }),
@@ -179,13 +186,38 @@ async function attachPage(query) {
   const { targetId } = await cdp.send('Target.createTarget', { url: 'http://127.0.0.1:' + PORT + '/' + (query || '') });
   const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
   await cdp.send('Runtime.enable', {}, sessionId);
+  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true }, sessionId);   // a page in the background tab still takes focus and its events, as the focused window it stands for
   const ev = async (expr) => {
     const r = await cdp.send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }, sessionId);
     if (r.exceptionDetails) throw new Error('page: ' + ((r.exceptionDetails.exception && r.exceptionDetails.exception.description) || r.exceptionDetails.text));
     return r.result.value;
   };
-  return {
+  // where an element is on screen, and whether a person could press it there
+  const box = (sel, scroll) => ev('(function () { var e = document.querySelector(' + JSON.stringify(sel) + '); if (!e) return null; if (' + (scroll ? 'true' : 'false') + ') e.scrollIntoView({ block: "center" });'
+    + ' var r = e.getBoundingClientRect(); var cs = getComputedStyle(e); var row = e.closest(".row");'
+    + ' var moving = Boolean(row && (row.style.transform || getComputedStyle(row).transform !== "none"));'
+    + ' return { moving: moving, x: r.left + r.width / 2, y: r.top + r.height / 2, hidden: cs.visibility === "hidden" || cs.display === "none" || Number(cs.opacity) === 0 || r.width === 0 || r.height === 0, disabled: e.disabled === true || e.getAttribute("aria-disabled") === "true" }; })()');
+  // where an element comes to rest: a row that changed its place glides there for 0.3 s, and a hand aims where it stops
+  const settledBox = async (sel, scroll) => {
+    let a = await box(sel, scroll);
+    for (let k = 0; a && k < 20; k++) {
+      await sleep(40);
+      const b = await box(sel, false);
+      if (!b || (!b.moving && Math.abs(b.x - a.x) < 0.5 && Math.abs(b.y - a.y) < 0.5)) return b;
+      a = b;
+    }
+    return a;
+  };
+  const mouse = (type, x, y, extra) => cdp.send('Input.dispatchMouseEvent', Object.assign({ type, x, y, button: 'none', clickCount: 0 }, extra), sessionId);
+  const KEYS = { Escape: 27, Enter: 13, Tab: 9, ArrowDown: 40, ArrowUp: 38, ArrowLeft: 37, ArrowRight: 39, Home: 36, End: 35, F2: 113, F10: 121, ' ': 32 };
+  const waitEval = async (expr, what) => {
+    const start = Date.now();
+    while (Date.now() - start < 10000) { if (await ev(expr)) return true; await sleep(50); }
+    throw new Error('timed out waiting for ' + what);
+  };
+  const page = {
     eval: ev,
+    sessionId,
     sample: () => ev(SAMPLE),
     click: (sel) => ev('(function () { var e = document.querySelector(' + JSON.stringify(sel) + '); if (!e) throw new Error("no element " + ' + JSON.stringify(sel) + '); e.click(); return true; })()'),
     until: async (pred, what) => {
@@ -195,7 +227,79 @@ async function attachPage(query) {
       throw new Error('timed out waiting for ' + what + '; last sample: ' + JSON.stringify(s));
     },
     close: () => cdp.send('Target.closeTarget', { targetId }),
+    /** The pointer goes to the element and, unless `how` is 'move', presses it there (left, or 'right'). */
+    pointer: async (sel, how, scroll) => {
+      const b = await settledBox(sel, scroll !== false);
+      if (!b) throw new Error('no element ' + sel);
+      await mouse('mouseMoved', b.x, b.y);
+      if (how === 'move') return b;
+      const button = how === 'right' ? 'right' : 'left';
+      await mouse('mousePressed', b.x, b.y, { button, clickCount: 1 });
+      await mouse('mouseReleased', b.x, b.y, { button, clickCount: 1 });
+      return b;
+    },
+    /** A key as typed, to whatever has the focus; `mods`: 1 Alt, 2 Ctrl, 8 Shift. */
+    press: async (key, mods) => {
+      const code = KEYS[key] || key.toUpperCase().charCodeAt(0);
+      const base = { key, code: key === ' ' ? 'Space' : key, windowsVirtualKeyCode: code, nativeVirtualKeyCode: code, modifiers: mods || 0 };
+      await cdp.send('Input.dispatchKeyEvent', Object.assign({ type: 'rawKeyDown' }, base), sessionId);
+      if (key === 'Enter' || key === ' ') await cdp.send('Input.dispatchKeyEvent', Object.assign({ type: 'char', text: key === 'Enter' ? String.fromCharCode(13) : ' ' }, base), sessionId);
+      await cdp.send('Input.dispatchKeyEvent', Object.assign({ type: 'keyUp' }, base), sessionId);
+    },
+    /** Open a row's menu the way a pointer does: hover the row, so its ⋯ shows, and press ⋯. Fails when ⋯ stays hidden or disabled. */
+    openMenu: async (sid) => {
+      const more = '.row[data-session="' + sid + '"] [data-act="menu"]';
+      // a poll can reorder the rows between aiming and pressing; a hand then presses again
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const at = await settledBox(more, true);          // also after the scroll that brought it into view
+        if (!at) throw new Error('no ⋯ on ' + sid);
+        // a poll's render puts a new row under a pointer that stands still, and the browser marks it hovered
+        // only once the pointer moves again: a hand on a mouse moves a pixel, and so does this
+        let b = null;
+        for (let k = 0; k < 8; k++) {
+          await mouse('mouseMoved', at.x + (k % 2), at.y);
+          b = await box(more, false);
+          if (!b.hidden) break;
+          await sleep(40);
+        }
+        if (b.hidden) {
+          const why = await ev('(function () { var e = document.querySelector(' + JSON.stringify(more) + '); var r = e.getBoundingClientRect(); var hit = document.elementFromPoint(' + at.x + ', ' + at.y + '); var row = e.closest(".row");'
+            + ' return { rect: [r.left, r.top, r.width, r.height], hit: hit ? (hit.className || hit.tagName) + " in " + ((hit.closest(".row") || {}).getAttribute ? hit.closest(".row").getAttribute("data-session") : "-") : null, rowHover: row.matches(":hover"), opacity: getComputedStyle(e).opacity, scrollY: window.scrollY, vh: innerHeight }; })()');
+          throw new Error('the ⋯ of ' + sid + ' stays hidden under the pointer at ' + at.x + ',' + at.y + ': ' + JSON.stringify(why));
+        }
+        if (b.disabled) throw new Error('the ⋯ of ' + sid + ' is disabled');
+        const onTarget = await ev('(function () { var hit = document.elementFromPoint(' + b.x + ', ' + b.y + '); var m = hit && hit.closest ? hit.closest("[data-act=menu]") : null; return Boolean(m && m.closest(".row").getAttribute("data-session") === ' + JSON.stringify(sid) + '); })()');
+        if (!onTarget) continue;                           // the row moved away under the pointer: aim again
+        await mouse('mousePressed', b.x, b.y, { button: 'left', clickCount: 1 });
+        await mouse('mouseReleased', b.x, b.y, { button: 'left', clickCount: 1 });
+        const opened = await (async () => { const t0 = Date.now(); while (Date.now() - t0 < 3000) { const v = await ev('state.menu && !document.getElementById("menu").hidden ? state.menu.sid : null'); if (v) return v; await sleep(40); } return null; })();
+        if (opened === sid) return;
+        if (opened) { await page.press('Escape'); await waitEval('state.menu === null', 'the wrong menu to close'); }
+      }
+      const st = await ev('JSON.stringify({ menu: state.menu && state.menu.sid, toggle: state.menuToggle, pressing: state.pressing, due: state.renderDue })');
+      throw new Error('timed out waiting for the menu of ' + sid + ': ' + st);
+    },
+    /** Run one action of a row through its menu, with the pointer; fails when the item is not offered or is disabled. */
+    act: async (sid, act) => {
+      await page.openMenu(sid);
+      const sel = '#menu .mi[data-act="' + act + '"]';
+      const b = await settledBox(sel, false);
+      if (!b) throw new Error('no ' + act + ' in the menu of ' + sid + ': ' + JSON.stringify(await ev('Array.prototype.map.call(document.querySelectorAll("#menu .mi"), function (b) { return b.getAttribute("data-act"); })')));
+      if (b.disabled) throw new Error(act + ' is disabled in the menu of ' + sid);
+      await mouse('mouseMoved', b.x, b.y);
+      await mouse('mousePressed', b.x, b.y, { button: 'left', clickCount: 1 });
+      await mouse('mouseReleased', b.x, b.y, { button: 'left', clickCount: 1 });
+    },
+    /** What a row's menu offers ('act' or 'act:off' when disabled), read from the open menu, which Escape then closes. */
+    menu: async (sid) => {
+      await page.openMenu(sid);
+      const items = await ev('Array.prototype.map.call(document.querySelectorAll("#menu .mi"), function (b) { return b.getAttribute("data-act") + (b.getAttribute("aria-disabled") === "true" ? ":off" : ""); })');
+      await page.press('Escape');
+      await waitEval('state.menu === null', 'the menu to close');
+      return items;
+    },
   };
+  return page;
 }
 
 /** The page as the browser front end serves it: it polls the fake API. */
@@ -239,9 +343,9 @@ test('page: ⤓ asks Archive?, posts archive=1, and the row leaves', opts, async
   fake.end = () => ({ status: 200, body: { ok: true, code: 'ended', archived: true } });
   const page = await openPage();
   await page.until((s) => s.rows.includes(A) && s.rows.includes(B), 'both rows');
-  await page.click(rowSel(A) + ' .iconbtn.archive');
+  await page.act(A, 'archive');
   let s = await page.until((x) => x.confirmText === 'Archive?', 'the archive confirm to show');
-  await page.click(rowSel(A) + ' .iconbtn.confirm');
+  await page.click(rowSel(A) + ' .confirm');
   s = await page.until((x) => !x.rows.includes(A), 'the archived row to leave');
   assert.deepEqual(endCalls(A).map((c) => c.query), ['?archive=1']);
   assert.deepEqual(s.pendingEnd[A], { kind: 'ended', pid: 100 });
@@ -259,8 +363,8 @@ test('page: needs-force asks once more and retries with force and archive', opts
   fake.end = () => (++n === 1 ? { status: 409, body: { ok: false, code: 'needs-force', status: 'busy' } } : { status: 200, body: { ok: true, code: 'ended', archived: true } });
   const page = await openPage();
   await page.until((s) => s.rows.includes(B), 'the busy row');
-  await page.click(rowSel(B) + ' .iconbtn.archive');
-  await page.click(rowSel(B) + ' .iconbtn.confirm');
+  await page.act(B, 'archive');
+  await page.click(rowSel(B) + ' .confirm');
   await page.until((s) => !s.rows.includes(B), 'the row to leave after the retry');
   assert.deepEqual(endCalls(B).map((c) => c.query), ['?archive=1', '?force=1&archive=1']);
   await page.close();
@@ -272,15 +376,15 @@ test('page: a resumed archived session comes back only when it waits; busy stays
   fake.end = () => ({ status: 200, body: { ok: true, code: 'ended', archived: true } });
   const page = await openPage();
   await page.until((s) => s.rows.includes(A), 'the idle row');
-  await page.click(rowSel(A) + ' .iconbtn.archive');
-  await page.click(rowSel(A) + ' .iconbtn.confirm');
+  await page.act(A, 'archive');
+  await page.click(rowSel(A) + ' .confirm');
   await page.until((s) => s.pendingEnd[A] && s.pendingEnd[A].kind === 'ended', 'the ended marker');
 
   // the same id resumes with a new pid before any snapshot dropped it: waiting shows up
   fake.snapshot = snapshotOf([row(A, 'Spike', 'waiting', { pid: 101, archived: true })]);
-  let s = await page.until((x) => x.rows.includes(A) && x.statusWords.includes(A + '=permission prompt'), 'the resumed waiting row');
+  let s = await page.until((x) => x.rows.includes(A) && x.statusWords.includes(A + '=needs you: permission prompt'), 'the resumed waiting row');
   assert.equal(s.pendingEnd[A], undefined, 'the ended marker cleared on the pid change');
-  assert.ok(s.chips >= 1, 'the archived chip shows');
+  assert.ok(s.archivedSaid >= 1, 'its status says archived');
   assert.equal(s.counts, '1 need you · 0 working · 0 idle');
 
   // busy again: put away, listed under the toggle
@@ -291,8 +395,9 @@ test('page: a resumed archived session comes back only when it waits; busy stays
   await page.click('#toggleArchived');
   s = await page.until((x) => x.archivedList.includes(A), 'the revealed archived row');
   assert.ok(s.dimmed >= 1, 'the revealed row is dimmed');
-  await page.click(rowSel(A) + ' .iconbtn.unarchive');
-  s = await page.until((x) => x.rows.includes(A), 'the row back in its section after ⤒');
+  await page.act(A, 'unarchive');
+  fake.snapshot = snapshotOf([row(A, 'Spike', 'busy', { pid: 101 })]);   // what the server holds after it
+  s = await page.until((x) => x.rows.includes(A), 'the row back in its section after Unarchive');
   assert.deepEqual(fake.calls.filter((c) => c.path.startsWith('/api/unarchive/')).map((c) => c.path), ['/api/unarchive/' + A]);
   assert.equal(s.toggleArchived, null);
   await page.close();
@@ -306,12 +411,12 @@ test('page: clicking a board-archived search row waits for the restore, then cop
   const page = await openPage();
   await page.search('Old');
   let s = await page.until((x) => x.results.includes(P), 'the search row');
-  assert.ok(s.chips >= 1, 'the archived chip on the search row');
+  assert.ok(s.archivedSaid >= 1, 'the search row says archived');
   await page.click(rowSel(P));
   await sleep(250);
   s = await page.sample();
   assert.equal(s.copied, null, 'nothing copied while the restore is pending');
-  s = await page.until((x) => x.chips === 0, 'the chip to go after the unarchive reply');
+  s = await page.until((x) => x.archivedSaid === 0, 'archived to go from its status after the unarchive reply');
   assert.deepEqual(fake.calls.filter((c) => c.path.startsWith('/api/unarchive/')).map((c) => c.path), ['/api/unarchive/' + P]);
   assert.equal(s.copied, 'claude --resume ' + P, 'the resume command was copied after the reply');
   assert.ok(s.paths.includes(P + '=C:\\p\\x\\p.jsonl'), 'the row carries the restored path: ' + JSON.stringify(s.paths));
@@ -332,7 +437,7 @@ test('page: a failed restore on a search row click copies nothing and shows the 
   const s = await page.until((x) => x.notice !== null, 'the notice');
   assert.match(s.notice, /unarchive failed: a different file is already at/);
   assert.equal(s.copied, null, 'nothing copied');
-  assert.ok(s.chips >= 1, 'the row stays archived');
+  assert.ok(s.archivedSaid >= 1, 'the row stays archived');
   fake.search = { rows: [] };
   fake.unarchive = () => ({ status: 200, body: { ok: true, restoredTo: null } });
   await page.close();
@@ -344,8 +449,8 @@ test('page: a failed marker write shows ended, not archived on the row', opts, a
   fake.end = () => ({ status: 200, body: { ok: true, code: 'ended', archived: false, archiveError: 'EACCES' } });
   const page = await openPage();
   await page.until((s) => s.rows.includes(A), 'the idle row');
-  await page.click(rowSel(A) + ' .iconbtn.archive');
-  await page.click(rowSel(A) + ' .iconbtn.confirm');
+  await page.act(A, 'archive');
+  await page.click(rowSel(A) + ' .confirm');
   const s = await page.until((x) => x.errorText !== null, 'the error text');
   assert.equal(s.errorText, 'ended, not archived: EACCES');
   await page.close();
@@ -357,9 +462,9 @@ test('page: ✕ is unchanged and posts without archive', opts, async () => {
   fake.end = () => ({ status: 200, body: { ok: true, code: 'ended' } });
   const page = await openPage();
   await page.until((s) => s.rows.includes(A), 'the idle row');
-  await page.click(rowSel(A) + ' .iconbtn.end');
+  await page.act(A, 'end');
   let s = await page.until((x) => x.confirmText === 'End?', 'the end confirm to show');
-  await page.click(rowSel(A) + ' .iconbtn.confirm');
+  await page.click(rowSel(A) + ' .confirm');
   s = await page.until((x) => !x.rows.includes(A), 'the ended row to leave');
   assert.deepEqual(endCalls(A).map((c) => c.query), ['']);
   await page.close();
@@ -389,7 +494,7 @@ test('page: an unseen answer shows the unseen status and counts on its section b
   const page = await openPage();
   let s = await page.until((x) => x.rows.includes(A) && x.rows.includes(B), 'both rows');
   assert.equal(s.counts, '0 need you · 0 working · 1 unseen · 1 idle');
-  assert.ok(s.statusWords.includes(A + '=unseen'), JSON.stringify(s.statusWords));
+  assert.ok(s.statusWords.includes(A + '=answered, not opened'), JSON.stringify(s.statusWords));
   assert.ok(s.statusWords.includes(B + '=idle'));
   assert.deepEqual([s.sections[0].badge, s.sections[0].tone, s.sections[0].rows], ['1', 'unseen', [A, B]], 'the unseen row sorts first and counts on the badge');
   await page.click(rowSel(A));
@@ -421,14 +526,14 @@ test('page (browser): ✎ asks for a suggestion, prefills the prompt, writes wha
   const page = await openPage();
   await page.until((x) => x.rows.includes(A), 'the row');
   await page.eval('window.__promptAnswer = "Typed title"; true');
-  await page.click(rowSel(A) + ' .iconbtn.retitle');
+  await page.act(A, 'retitle');
   let s = await page.until((x) => x.titles.includes(A + '=Typed title'), 'the new title');
   assert.deepEqual(s.prompts.map((p) => p[1]), ['Suggested by model'], 'prefilled with the suggestion');
   assert.deepEqual(titleCalls(), ['/api/title/suggest/' + A, '/api/title/' + A + '?title=Typed%20title']);
   assert.equal(s.retitleBusy, 0, 'the button is free again');
   fake.calls.length = 0;
   await page.eval('window.__promptAnswer = null; true');
-  await page.click(rowSel(A) + ' .iconbtn.retitle');
+  await page.act(A, 'retitle');
   await page.until((x) => x.prompts.length === 2 && x.retitleBusy === 0, 'the prompt dismissed');
   assert.deepEqual(titleCalls(), ['/api/title/suggest/' + A], 'Escape: nothing written');
   await page.close();
@@ -441,18 +546,18 @@ test('page (browser): a running session answers 409; the title goes on the clipb
   const page = await openPage();
   await page.until((x) => x.rows.includes(A), 'the row');
   await page.eval('window.__promptAnswer = "Mine"; true');
-  await page.click(rowSel(A) + ' .iconbtn.retitle');
+  await page.act(A, 'retitle');
   let s = await page.until((x) => x.notice !== null, 'the notice');
   assert.match(s.notice, /^rename it in Claude Code/);
   assert.deepEqual([s.copied, s.retitleBusy, s.titles], ['Mine', 0, [A + '=Spike']]);
   fake.title = () => ({ status: 500, body: { ok: false, code: 'failed', message: 'EACCES' } });
-  await page.click(rowSel(A) + ' .iconbtn.retitle');
+  await page.act(A, 'retitle');
   s = await page.until((x) => x.errorText !== null, 'the failure on the row');
   assert.equal(s.errorText, 'rename failed: EACCES');
   fake.suggest = () => ({ status: 502, body: { ok: false, code: 'failed', message: 'model not available' } });
-  fake.title = (id, t) => ({ status: 200, body: { ok: true, title: t } });
+  fake.title = titleWritten;
   await page.eval('window.__prompts = []; true');
-  await page.click(rowSel(A) + ' .iconbtn.retitle');
+  await page.act(A, 'retitle');
   s = await page.until((x) => x.prompts.length === 1, 'the prompt without a suggestion');
   assert.deepEqual([s.prompts[0][1], /no suggestion: model not available/.test(s.prompts[0][0])], ['Spike', true], 'prefilled with the current title');
   fake.suggest = () => ({ status: 200, body: { ok: true, title: 'Suggested by model' } });
@@ -467,7 +572,7 @@ test('page (browser): an ended session in the search results has ✎ too', opts,
   await page.search('Old');
   await page.until((x) => x.results.includes(P), 'the search row');
   await page.eval('window.__promptAnswer = "Ended name"; true');
-  await page.click(rowSel(P) + ' .iconbtn.retitle');
+  await page.act(P, 'retitle');
   await page.until(() => titleCalls().length === 2, 'suggest and write');
   assert.deepEqual(titleCalls(), ['/api/title/suggest/' + P, '/api/title/' + P + '?title=Ended%20name']);
   fake.search = { rows: [] };
@@ -481,9 +586,9 @@ test('page: a row archived in Claude Code is put away without ⤒, its chip says
   let s = await page.until((x) => x.toggleArchived === 'Show 2 archived', 'both rows put away');
   await page.click('#toggleArchived');
   s = await page.until((x) => x.archivedList.includes(A) && x.archivedList.includes(B), 'the revealed rows');
-  assert.ok(s.chipTexts.includes(A + '=archived in Claude Code'), JSON.stringify(s.chipTexts));
-  assert.ok(s.chipTexts.includes(B + '=archived'));
-  assert.deepEqual(s.unarchiveOn, [B], '⤒ only on the board-archived row');
+  assert.ok(s.archivedWords.includes(A + '=archived in Claude Code'), JSON.stringify(s.archivedWords));
+  assert.ok(s.archivedWords.includes(B + '=archived here'));
+  assert.deepEqual([(await page.menu(A)).includes('unarchive'), (await page.menu(B)).includes('unarchive')], [false, true], 'Unarchive only in the menu of the board-archived row');
   await page.click(rowSel(A));
   await page.until((x) => fake.calls.some((c) => c.path === '/api/focus/' + A), 'the open of the Claude Code row');
   assert.ok(!fake.calls.some((c) => c.path.startsWith('/api/unarchive/')), 'no unarchive for a Claude Code archive');
@@ -499,11 +604,12 @@ test('page: ⤒ on a row archived in both places keeps the Claude Code chip and 
   await page.until((x) => x.toggleArchived === 'Show 1 archived', 'the row put away');
   await page.click('#toggleArchived');
   let s = await page.until((x) => x.archivedList.includes(A), 'the revealed row');
-  assert.ok(s.chipTexts.includes(A + '=archived here and in Claude Code'), JSON.stringify(s.chipTexts));
-  await page.click(rowSel(A) + ' .iconbtn.unarchive');
-  s = await page.until((x) => x.chipTexts.includes(A + '=archived in Claude Code'), 'the chip after ⤒');
+  assert.ok(s.archivedWords.includes(A + '=archived here and in Claude Code'), JSON.stringify(s.archivedWords));
+  await page.act(A, 'unarchive');
+  fake.snapshot = snapshotOf([row(A, 'Spike', 'idle', { archived: true, archivedBy: 'claude-code' })]);   // what the server holds after it
+  s = await page.until((x) => x.archivedWords.includes(A + '=archived in Claude Code'), 'its status after Unarchive');
   assert.ok(s.archivedList.includes(A), 'still put away: Claude Code holds its own flag');
-  assert.deepEqual(s.unarchiveOn, [], 'no ⤒ left');
+  assert.equal((await page.menu(A)).includes('unarchive'), false, 'no Unarchive left in its menu');
   await page.close();
 });
 
@@ -513,8 +619,8 @@ test('page: an archive whose move failed shows the notice after the row has left
   fake.end = () => { fake.snapshot = snapshotOf([]); return { status: 200, body: { ok: true, code: 'ended', archived: true, moved: false, moveError: 'running again under pid 5' } }; };
   const page = await openPage();
   await page.until((x) => x.rows.includes(A), 'the idle row');
-  await page.click(rowSel(A) + ' .iconbtn.archive');
-  await page.click(rowSel(A) + ' .iconbtn.confirm');
+  await page.act(A, 'archive');
+  await page.click(rowSel(A) + ' .confirm');
   const s = await page.until((x) => x.notice !== null && !x.rows.includes(A), 'the notice with the row gone');
   assert.equal(s.notice, 'archived; transcript not moved: running again under pid 5');
   fake.end = () => ({ status: 200, body: { ok: true, code: 'ended' } });
@@ -523,26 +629,26 @@ test('page: an archive whose move failed shows the notice after the row has left
 
 // -- session id and details --------------------------------------------------------------
 
-test('page: every row shows "Session <first 8>", and a click copies the full id without opening the row; ⓘ folds out the details (full id, start, pid, window, transcript), where a click on a value copies it; no ⧉ resume copy', opts, async () => {
+test('page: every row shows the first 8 characters of its id, and a click copies the full id without opening the row; Details folds out status, full id, start, pid, window, context and transcript, where a click on a value copies it; no resume copy', opts, async () => {
   fake.calls.length = 0;
   fake.snapshot = snapshotOf([row(A, 'Spike', 'idle', { startedAt: new Date(2026, 10, 9, 13, 5).getTime(), transcriptPath: 'C:\\p\\x\\' + A + '.jsonl', window: { id: 4, label: 'webapp' } })]);
   const page = await openPage();
   let s = await page.until((x) => x.rows.includes(A), 'the row');
-  assert.deepEqual([s.sids, s.details, s.copyButtons], [[A + '=Session ' + A.slice(0, 8)], [], 0]);
+  assert.deepEqual([s.sids, s.details, s.copyButtons], [[A + '=' + A.slice(0, 8)], [], 0]);
   await page.click(rowSel(A) + ' .sid');
   s = await page.until((x) => x.copied === A, 'the full id copied');
   assert.deepEqual(s.details, [], 'the id click folds out nothing');
   assert.equal(fake.calls.filter((c) => /^\/api\/(focus|seen)\//.test(c.path)).length, 0, 'the id click does not open the session');
-  await page.click(rowSel(A) + ' .iconbtn.info');
+  await page.act(A, 'details');
   s = await page.until((x) => x.details.length === 1, 'the details line');
-  assert.equal(s.details[0], A + '=id' + A + 'started2026-11-09 13:05 · pid100 · windowwebapptranscriptC:\\p\\x\\' + A + '.jsonl');
+  assert.equal(s.details[0], A + '=statusidle 1mid' + A + 'started2026-11-09 13:05 · pid100 · windowwebappcontext1.0k / 100ktranscriptC:\\p\\x\\' + A + '.jsonl');
   await page.eval('window.__copied = null; true');
   await page.click(rowSel(A) + ' .details .copyval');
   s = await page.until((x) => x.copied === A, 'the id in the details copied');
   await page.click(rowSel(A) + ' .details div:last-child .copyval');
   s = await page.until((x) => x.copied === 'C:\\p\\x\\' + A + '.jsonl', 'the transcript path copied');
   assert.equal(fake.calls.filter((c) => /^\/api\/(focus|seen)\//.test(c.path)).length, 0, 'copying never opens the session');
-  await page.click(rowSel(A) + ' .iconbtn.info');
+  await page.act(A, 'details');
   s = await page.until((x) => x.details.length === 0, 'folded again');
   await page.close();
 });
@@ -554,9 +660,9 @@ test('page: a search row shows its id too, and its details carry the transcript 
   const page = await openPage();
   await page.search('Old');
   let s = await page.until((x) => x.results.includes(P), 'the search row');
-  assert.ok(s.sids.includes(P + '=Session ' + P.slice(0, 8)));
+  assert.ok(s.sids.includes(P + '=' + P.slice(0, 8)));
   assert.equal(s.copyButtons, 0, 'no resume copy on a search row either');
-  await page.click(rowSel(P) + ' .iconbtn.info');
+  await page.act(P, 'details');
   s = await page.until((x) => x.details.length === 1, 'the details line');
   assert.ok(s.details[0].includes('transcriptC:\\t\\x\\p.jsonl'), s.details[0]);
   assert.equal(s.details[0].includes('pid'), false, 'no process for a past row');
@@ -594,7 +700,7 @@ test('page: a window section shows its ended, unarchived sessions after the runn
   assert.equal(s.statusWords.find((w) => w.startsWith(B)), B + '=ended');
   assert.equal(s.showSwitch, 'all');
   assert.equal(s.counts, '0 need you · 0 working · 1 idle', 'the counts strip counts running sessions only');
-  await page.click(rowSel(B) + ' .iconbtn[data-act="archivepast"]');
+  await page.act(B, 'archivepast');
   s = await page.until((x) => !x.endedRows.includes(B), 'gone at once');
   await page.until(() => fake.calls.some((c) => c.method === 'POST' && c.path === '/api/archive/' + B), 'the POST');
   fake.snapshot = snapshotOf([row(A, 'Running one', 'idle')], { ended: [ended(C, 'Older ended', { activityAt: ago(3000) }), ended(D, null, { activityAt: ago(90), window: { id: 2, label: 'other' } })], order: { show: 'all' }, thisWindowId: 1 });
@@ -602,7 +708,7 @@ test('page: a window section shows its ended, unarchived sessions after the runn
   s = await page.sample();
   assert.equal(s.endedRows.includes(B), false, 'and stays gone');
   fake.archive = () => ({ status: 409, body: { ok: false, code: 'running', message: 'the session is running; end it first' } });
-  await page.click(rowSel(C) + ' .iconbtn[data-act="archivepast"]');
+  await page.act(C, 'archivepast');
   s = await page.until((x) => x.notice !== null && x.endedRows.includes(C), 'back with the notice');
   assert.equal(s.notice, 'archive failed: the session is running; end it first');
   fake.archive = () => ({ status: 200, body: { ok: true, moved: true } });
@@ -642,10 +748,11 @@ test('page: with "running" an ended row that was running when its window closed 
   assert.deepEqual(s.sections.map((x) => [x.label, x.rows]), [['other', [D]], ['x', [A, B]]], 'each in its window; the locked one at its place, below a card with an older last message');
   assert.deepEqual(s.heads, ['0 + 1 ended', '1 + 1 ended']);
   assert.deepEqual(s.locked, [B], 'it kept its lock');
-  assert.equal(await page.eval('document.querySelectorAll(' + JSON.stringify(rowSel(B) + ' .rail, ' + rowSel(D) + ' .rail') + ').length'), 2, 'a kept card has the rail like any card with a place');
-  assert.match(await page.eval('(document.querySelector(' + JSON.stringify(rowSel(B) + ' .chip.kept') + ') || {}).title || ""'), /running when its window closed/, 'the chip says why an ended card shows here');
+  assert.equal(await page.eval('document.querySelectorAll(' + JSON.stringify(rowSel(B) + ' .handle, ' + rowSel(D) + ' .handle') + ').length'), 2, 'a kept row has the grip like any row with a place');
+  assert.deepEqual([s.lights.find((l) => l.startsWith(B)), s.statusWords.find((l) => l.startsWith(B))], [B + '=kept', B + '=kept'], 'its light is the ring of a kept row');
+  assert.match(s.statusLines.find((l) => l.startsWith(B)) || '', /running when its window closed/, 'its status says why an ended row shows here');
   assert.match(await page.eval('document.querySelector(\'#showMode button[data-show="running"]\').title'), /window closed/, 'and so does the switch');
-  await page.click(rowSel(B) + ' .iconbtn[data-act="archivepast"]');
+  await page.act(B, 'archivepast');
   s = await page.until((x) => !x.endedRows.includes(B), 'gone at once');
   await page.until(() => fake.calls.some((c) => c.method === 'POST' && c.path === '/api/archive/' + B), 'the POST');
   fake.snapshot = snapshotOf(running, { ended: [plain, keptElsewhere], order: { show: 'running' } });
@@ -689,20 +796,23 @@ test('page: typing filters running and ended rows and, after a pause, searches e
   await page.close();
 });
 
-test('page: a row without a title is headed by its last prompt, else "Untitled"; its agent name sits on the sub line and a click copies it without opening the row', opts, async () => {
+test('page: a row without a title is headed by its last prompt, else "Untitled"; its agent name is in its details, where a click copies it without opening the row', opts, async () => {
   fake.calls.length = 0;
   fake.snapshot = snapshotOf([row(A, null, 'idle', { name: 'cuvis-ai-37' }), row(B, null, 'idle', { pid: 200, name: 'cuvis-ai-38', lastPrompt: 'fix the flaky test' })]);
   const page = await openPage();
   let s = await page.until((x) => x.rows.length === 2, 'the rows');
   assert.deepEqual(s.titles.sort(), [A + '=Untitled', B + '=fix the flaky test'].sort());
+  await page.act(A, 'details');
+  await page.act(B, 'details');
+  s = await page.until((x) => x.agents.length === 2, 'both details');
   assert.deepEqual(s.agents.sort(), [A + '=cuvis-ai-37', B + '=cuvis-ai-38'].sort());
-  await page.click(rowSel(A) + ' .agent');
+  await page.click(rowSel(A) + ' .details [data-key="agent name"]');
   s = await page.until((x) => x.copied === 'cuvis-ai-37', 'the name copied');
   assert.equal(fake.calls.filter((c) => /^\/api\/(focus|seen)\//.test(c.path)).length, 0, 'copying does not open the session');
   await page.close();
 });
 
-test('page: the switch offers auto, running and all; auto shows ended rows but no archived ones; all adds the archived ones after the placed rows (chips, ⤒ only where the board archived, no ⤓, no rail) and moves a running archived row into its section; the head counts all three', opts, async () => {
+test('page: the switch offers auto, running and all; auto shows ended rows but no archived ones; all adds the archived ones after the placed rows (their status says archived, Unarchive only where the board archived, no Archive, no grip) and moves a running archived row into its section; the head counts all three', opts, async () => {
   fake.calls.length = 0;
   const runningArchived = row(C, 'Archived but running', 'idle', { pid: 300, archived: true, archivedBy: 'board' });
   const archivedEnded = [
@@ -720,12 +830,13 @@ test('page: the switch offers auto, running and all; auto shows ended rows but n
   fake.snapshot = snap('all');
   s = await page.until((x) => x.archivedInSections.length === 3, 'the archived rows');
   assert.deepEqual(s.sections[0].rows, [A, B, C, D, E], 'the placed rows (running and ended), then archived newest first (the running archived row by its time)');
-  assert.deepEqual([s.handles, s.lockButtons], [2, 2], 'only the two placed rows carry a rail: an archived row has no place');
+  assert.deepEqual([s.handles, s.placed], [2, 2], 'only the two placed rows carry a grip: an archived row has no place');
   assert.deepEqual([s.showSwitch, s.archivedGroup, s.heads], ['all', false, ['1 + 1 ended + 3 archived']]);
-  assert.equal(await page.eval('document.querySelectorAll(' + JSON.stringify(rowSel(D) + ' .iconbtn.unarchive') + ').length'), 0, 'Claude Code\'s archive is unarchived there');
-  assert.equal(await page.eval('document.querySelectorAll(' + JSON.stringify(rowSel(E) + ' .iconbtn.unarchive') + ').length'), 1);
-  assert.equal(await page.eval('document.querySelectorAll(' + JSON.stringify(rowSel(E) + ' .iconbtn.archive') + ').length'), 0, 'no ⤓ on an archived row');
-  assert.ok(s.chips >= 3, 'each archived row carries its chip');
+  assert.ok(s.archivedSaid >= 3, 'each archived row says so in its status');
+  const menuD = await page.menu(D), menuE = await page.menu(E);
+  assert.equal(menuD.includes('unarchive'), false, 'Claude Code\'s archive is unarchived there');
+  assert.equal(menuE.includes('unarchive'), true);
+  assert.deepEqual([menuE.includes('archive'), menuE.includes('archivepast')], [false, false], 'no Archive on an archived row');
   await page.click('#showMode button[data-show="running"]');
   s = await page.until((x) => x.endedRows.length === 0 && x.archivedInSections.length === 0, 'running hides both at once');
   fake.snapshot = snapshotOf([]);
@@ -739,6 +850,13 @@ const D = 'eeeeeeee-5555-4555-8555-555555555555';
 const E = 'ffffffff-6666-4666-8666-666666666666';
 const win = (id, label) => ({ window: { id, label } });
 const muteCalls = () => fake.calls.filter((c) => /^\/api\/(un)?mute\//.test(c.path)).map((c) => c.path);
+/** Read a row's menu (opened and closed each time) until it offers what `pred` wants. */
+async function menuUntil(page, sid, pred, what) {
+  const start = Date.now();
+  let items = null;
+  while (Date.now() - start < 15000) { items = await page.menu(sid); if (pred(items)) return items; await sleep(150); }
+  throw new Error('timed out waiting for ' + what + '; last menu: ' + JSON.stringify(items));
+}
 
 test('page: one section per window, this window first, then by activity, Elsewhere last; the badge counts waiting and unseen', opts, async () => {
   fake.calls.length = 0;
@@ -760,32 +878,35 @@ test('page: one section per window, this window first, then by activity, Elsewhe
   assert.deepEqual(s.sections.map((sec) => sec.groups), [0, 0, 0, 0], 'no nested groups');
   assert.equal(s.counts, '1 need you · 0 working · 1 unseen · 3 idle');
   assert.equal(s.title, '(1) Sessions');
-  assert.equal(s.actionsOverflow, 0, 'five icons and the age fit the actions cell');
+  assert.equal(s.lineOverflow, 0, 'every row fits its one line');
   await page.close();
 });
 
-test('page: the bell mutes a row in place at once and posts /api/mute; the struck bell unmutes it', opts, async () => {
+test('page: Mute in its menu mutes a row in place at once and posts /api/mute; Unmute unmutes it', opts, async () => {
   fake.calls.length = 0;
   fake.snapshot = snapshotOf([row(A, 'Spike', 'idle'), row(B, 'Other', 'idle', { pid: 200 })]);
   const page = await openPage();
   await page.until((x) => x.rows.includes(A), 'the row');
-  await page.click(rowSel(A) + ' .iconbtn.mute');
+  await page.act(A, 'mute');
   let s = await page.until((x) => x.mutedRows.includes(A), 'muted at once');
-  assert.deepEqual([s.sections[0].rows, s.mutedChips, s.sections[0].n, s.muteBusy], [[A, B], 1, '2', 1], 'still in its section, with the chip; the bell waits for the reply');
+  assert.deepEqual([s.sections[0].rows, s.muteMarks, s.sections[0].n], [[A, B], 1, '2'], 'still in its section, with the muted mark');
+  assert.ok((await page.menu(A)).includes('unmute:off'), 'its menu item waits until a snapshot agrees');
   await page.until(() => muteCalls().length === 1, 'the POST');
   assert.deepEqual(muteCalls(), ['/api/mute/' + A]);
   fake.snapshot = snapshotOf([row(A, 'Spike', 'idle', { muted: true }), row(B, 'Other', 'idle', { pid: 200 })]);
-  s = await page.until((x) => x.muteBusy === 0, 'the snapshot agrees and the bell is free');
-  assert.deepEqual([s.unmuteOn, s.mutedRows], [[A], [A]]);
-  await page.click(rowSel(A) + ' .iconbtn.unmute');
+  await menuUntil(page, A, (items) => items.includes('unmute'), 'the snapshot to agree and Unmute to be free');
+  s = await page.sample();
+  assert.deepEqual(s.mutedRows, [A]);
+  await page.act(A, 'unmute');
   s = await page.until((x) => x.mutedRows.length === 0, 'unmuted at once');
   await page.until(() => muteCalls().length === 2, 'the second POST');
   assert.deepEqual(muteCalls(), ['/api/mute/' + A, '/api/unmute/' + A]);
   fake.snapshot = snapshotOf([row(A, 'Spike', 'idle'), row(B, 'Other', 'idle', { pid: 200 })]);
-  await page.until((x) => x.muteBusy === 0 && x.mutedChips === 0, 'settled');
+  await page.until((x) => x.muteMarks === 0, 'the mark gone');
+  await menuUntil(page, A, (items) => items.includes('mute'), 'settled');
   await sleep(1800);                                         // the "unmuted" flash gives the age back
   s = await page.sample();
-  assert.equal(s.actionsOverflow, 0, 'the bell, the other icons and the age fit the actions cell');
+  assert.equal(s.lineOverflow, 0, 'the row still fits its one line');
   await page.close();
 });
 
@@ -795,10 +916,10 @@ test('page: a failed /api/mute drops the pending state, the flag returns and the
   fake.mute = () => ({ status: 500, body: { ok: false, error: 'EACCES: permission denied' } });
   const page = await openPage();
   await page.until((x) => x.rows.includes(A), 'the row');
-  await page.click(rowSel(A) + ' .iconbtn.mute');
+  await page.act(A, 'mute');
   const s = await page.until((x) => x.notice !== null && x.mutedRows.length === 0, 'unmuted again with the notice');
   assert.equal(s.notice, 'mute failed: EACCES: permission denied');
-  assert.equal(s.muteBusy, 0);
+  assert.ok((await page.menu(A)).includes('mute'), 'Mute is free again');
   fake.mute = () => ({ status: 200, body: { ok: true, muted: true } });
   await page.close();
 });
@@ -813,7 +934,7 @@ test('page: a waiting muted row stays in its section in the waiting colour but c
   assert.equal(s.toggleArchived, 'Show 1 archived', 'archived wins over muted');
   assert.equal(s.counts, '0 need you · 0 working · 1 idle', 'the waiting muted row counts nowhere');
   assert.equal(s.title, 'Sessions');
-  assert.equal(s.statusWords.find((w) => w.startsWith(A)), A + '=permission prompt', 'it still says what it waits for');
+  assert.equal(s.statusWords.find((w) => w.startsWith(A)), A + '=needs you: permission prompt', 'it still says what it waits for');
   await page.close();
 });
 
@@ -842,7 +963,7 @@ test('page: muted: no Notification for a muted row that starts waiting or finish
   await page.close();
 });
 
-test('page: a typed filter keeps the muted chip and unfolds a folded section for the match', opts, async () => {
+test('page: a typed filter keeps the muted mark and unfolds a folded section for the match', opts, async () => {
   fake.calls.length = 0;
   fake.snapshot = snapshotOf([row(A, 'Spike muted', 'idle', { muted: true }), row(B, 'Other', 'idle', { pid: 200 })]);
   const page = await openPage();
@@ -852,7 +973,7 @@ test('page: a typed filter keeps the muted chip and unfolds a folded section for
   assert.equal(s.sections[0].expanded, 'false');
   await page.type('muted');
   s = await page.until((x) => x.rows.length === 1 && !x.sections[0].folded, 'the match in its section');
-  assert.deepEqual([s.sections[0].expanded, s.mutedChips, s.rows], ['true', 1, [A]]);
+  assert.deepEqual([s.sections[0].expanded, s.muteMarks, s.rows], ['true', 1, [A]]);
   await page.type('');
   s = await page.until((x) => x.sections[0] && x.sections[0].folded, 'folded again');
   assert.deepEqual(s.sections[0].rows.length, 2, 'the fold state survived the filter');
@@ -899,7 +1020,7 @@ test('page: a typed filter says so above the sections with "n of N" and a clear 
   await page.close();
 });
 
-test('page: the agent name other sessions use shows on the row and in the details; left out when it is the title or missing; HTML in it stays text', opts, async () => {
+test('page: the agent name other sessions use shows in the details and the row tooltip; left out of the details when it is the title or missing; HTML in it stays text', opts, async () => {
   fake.calls.length = 0;
   fake.snapshot = snapshotOf([
     row(A, 'Lentils simple routes', 'idle', { name: 'cuvis-ai-6c' }),
@@ -909,15 +1030,14 @@ test('page: the agent name other sessions use shows on the row and in the detail
   ]);
   const page = await openPage();
   let s = await page.until((x) => x.rows.length === 4, 'the rows');
+  for (const id of [A, B, C, D]) await page.act(id, 'details');
+  s = await page.until((x) => x.details.length === 4, 'the details of all four');
   assert.deepEqual(s.agents.sort(), [A + '=cuvis-ai-6c', D + '=<i>x</i>'].sort());
-  assert.equal(await page.eval('document.querySelectorAll(".row .agent i").length'), 0, 'rendered as text');
-  await page.click(rowSel(A) + ' .agent');
-  s = await page.until((x) => x.copied === 'cuvis-ai-6c', 'the name on the row copies');
-  await page.click(rowSel(A) + ' .iconbtn.info');
-  s = await page.until((x) => x.details.length === 1, 'the details line');
-  assert.ok(s.details[0].includes('agentcuvis-ai-6c'), s.details[0]);
+  assert.equal(await page.eval('document.querySelectorAll(".row .details i").length'), 0, 'rendered as text');
+  assert.ok(s.details.find((d) => d.startsWith(A)).includes('agentcuvis-ai-6c'), JSON.stringify(s.details));
+  assert.ok((await page.eval('document.querySelector(' + JSON.stringify(rowSel(A)) + ').title')).split(NL).includes('cuvis-ai-6c'), 'the row tooltip names it too');
   await page.eval('window.__copied = null; true');
-  await page.click(rowSel(A) + ' .details div:nth-child(2) .copyval');
+  await page.click(rowSel(A) + ' .details [data-key="agent name"]');
   s = await page.until((x) => x.copied === 'cuvis-ai-6c', 'the name in the details copies');
   await page.close();
 });
@@ -940,7 +1060,7 @@ const boardRows = (extra) => [
 const otherWindow = () => row(Q, 'Elsewhere idle', 'idle', Object.assign({ pid: 800, activityAt: ago(2) }, win(2, 'beta')));
 const auto = { order: { show: 'auto' } };
 
-test('page: a section is one list in Claude Code\'s order: working sessions on top by their start, then running and ended rows together by their last message; every placed card has a rail', opts, async () => {
+test('page: a section is one list in Claude Code\'s order: working sessions on top by their start, then running and ended rows together by their last message; every placed row has a grip', opts, async () => {
   fake.calls.length = 0;
   const rows = boardRows().concat([
     row(E, 'Eps works longer', 'busy', { pid: 500, activityAt: ago(50), workingSince: ago(1) }),
@@ -951,14 +1071,14 @@ test('page: a section is one list in Claude Code\'s order: working sessions on t
   const page = await openPage();
   let s = await page.until((x) => x.sections.length === 1 && x.sections[0].rows.length === 7, 'the rows');
   assert.deepEqual(s.sections[0].rows, [E, D, C, F, A, B, G], 'the two working rows by their start, then every other by its last message, ended ones among them');
-  assert.deepEqual([s.handles, s.lockButtons, s.pressedLocks, s.locked, s.sortSwitch], [7, 7, 0, [], false], 'a grip and a lock on every placed card, none locked, no order switch');
+  assert.deepEqual([s.handles, s.placed, s.lockMarks, s.locked, s.sortSwitch], [7, 7, 0, [], false], 'a grip on every placed row, none locked, no order switch');
   assert.deepEqual(s.ages, [E + '=1m', D + '=2m', C + '=5m', F + '=7m', A + '=10m', B + '=20m', G + '=1h'], 'a working card shows since when it works, every other the time since its last message');
   await page.click('#toggleArchived');
   s = await page.until((x) => x.archivedList.length === 1, 'the bottom group');
-  assert.equal(s.handles, 7, 'no rail on a put away row');
+  assert.equal(s.handles, 7, 'no grip on a put away row');
   await page.search('past');
   await page.until((x) => x.results.length === 1, 'a search hit');
-  assert.equal(await page.eval('document.querySelectorAll("#l-results .rail, #l-archived .rail").length'), 0, 'no rail on a search row');
+  assert.equal(await page.eval('document.querySelectorAll("#l-results .handle, #l-archived .handle").length'), 0, 'no grip on a search row');
   await page.search('');
   await page.until((x) => x.sections.length === 1 && x.sections[0].rows.length === 7, 'the board again');
   await page.click('#showMode button[data-show="running"]');
@@ -968,16 +1088,16 @@ test('page: a section is one list in Claude Code\'s order: working sessions on t
   await page.close();
 });
 
-test('page: the lock button holds a card at its place number in the list the switch shows, while sessions start, end and get written in; unlock sends it back', opts, async () => {
+test('page: Lock in place holds a row at its place number in the list the switch shows, while sessions start, end and get written in; Unlock sends it back', opts, async () => {
   fake.calls.length = 0;
   const endedF = () => [ended(F, 'Ended 3 min', { activityAt: ago(3) })];
   fake.snapshot = snapshotOf(boardRows(), Object.assign({ ended: endedF() }, auto));
   const page = await openPage();
   let s = await page.until((x) => x.sections.length === 1 && x.sections[0].rows.length === 5, 'the rows');
   assert.deepEqual(s.sections[0].rows, [D, F, C, A, B]);
-  await page.click(rowSel(A) + ' .lockbtn');
+  await page.act(A, 'lock');
   s = await page.until((x) => x.locked.length === 1, 'locked at once');
-  assert.deepEqual([s.locked, s.pressedLocks, s.sections[0].rows], [[A], 1, [D, F, C, A, B]], 'the card stays where it was');
+  assert.deepEqual([s.locked, s.lockMarks, s.sections[0].rows], [[A], 1, [D, F, C, A, B]], 'the row stays where it was, with the lock mark');
   await page.until(() => locksCalls().length === 1, 'the POST');
   assert.deepEqual(locksCalls(), [{ set: { [A]: 3 }, move: {}, clear: [] }], 'locked at its index in the list');
   const lockedA = { [A]: { lockSlot: 3 } };
@@ -993,7 +1113,7 @@ test('page: the lock button holds a card at its place number in the list the swi
   fake.snapshot = snapshotOf(boardRows(lockedA).concat([row(N, 'New one works', 'busy', { pid: 600, workingSince: ago(0) })]), Object.assign({ ended: endedF() }, { order: { show: 'running' } }));
   s = await page.until((x) => x.sections[0].rows.length === 5, 'a session started in running');
   assert.deepEqual(s.sections[0].rows, [N, D, C, A, B], 'still fourth on screen');
-  await page.click(rowSel(A) + ' .lockbtn');
+  await page.act(A, 'lock');
   s = await page.until((x) => x.locked.length === 0, 'unlocked at once');
   await page.until(() => locksCalls().length === 2, 'the second POST');
   assert.deepEqual(locksCalls()[1], { set: {}, move: {}, clear: [A] });
@@ -1005,12 +1125,12 @@ test('page: the lock button holds a card at its place number in the list the swi
 
 test('page: Alt+Down moves a card past its neighbour, locks it there and keeps the focus; a locked card it passes gets the place it now has; Alt+Up at the top is a no-op', opts, async () => {
   fake.calls.length = 0;
-  // every row has a transcript, so each carries the Steps button: the keyboard order of the row must be what it was before that button came
+  // every row has a transcript, so each menu offers Steps: the keys on a focused row work as before
   const rows = () => boardRows({ [B]: { lockSlot: 3 } }).map((r) => Object.assign(r, { transcriptPath: 'C:\\x\\' + r.sessionId + '.jsonl' }));
   fake.snapshot = snapshotOf(rows(), auto);
   const page = await openPage();
   let s = await page.until((x) => x.sections.length === 1 && x.sections[0].rows.length === 4, 'the rows');
-  assert.ok(s.actionKinds.every((k) => k.split('=')[1].split(',')[0] === 'steps'), 'every row carries the Steps button: ' + JSON.stringify(s.actionKinds));
+  for (const id of [A, B, C, D]) assert.equal((await page.menu(id))[0], 'steps', 'every menu starts with Steps');
   assert.deepEqual([s.sections[0].rows, s.locked], [[D, C, A, B], [B]]);
   await page.key(C, 'ArrowDown');
   s = await page.until((x) => x.sections[0].rows[1] === A, 'moved at once');
@@ -1071,8 +1191,8 @@ test('page: a failed /api/locks drops the pending lock, the card is free again a
   assert.deepEqual([s.sections[0].rows, s.locked], [[D, C, A, B], []], 'the card returned and is not locked');
   // the first request fails late, the second succeeds at once: the late failure must leave the second lock alone
   fake.locks = (body) => (body.set && body.set[A] !== undefined ? { status: 500, body: { ok: false, error: 'late failure' }, delayMs: 700 } : locksOk());
-  await page.click(rowSel(A) + ' .lockbtn');
-  await page.click(rowSel(B) + ' .lockbtn');
+  await page.act(A, 'lock');
+  await page.act(B, 'lock');
   s = await page.until((x) => x.notice === 'lock failed: late failure', 'the late failure');
   assert.deepEqual(s.locked, [B], 'only the failed lock went');
   fake.locks = locksOk;
@@ -1172,8 +1292,8 @@ test('page (browser): lock requests leave the page one after the other, so the s
   fake.locks = () => Object.assign(locksOk(), { delayMs: 700 });
   const page = await openPage();
   await page.until((x) => x.sections.length === 1 && x.sections[0].rows.length === 4, 'the rows');
-  await page.click(rowSel(A) + ' .lockbtn');
-  await page.click(rowSel(A) + ' .lockbtn');
+  await page.act(A, 'lock');
+  await page.act(A, 'lock');
   let s = await page.until((x) => x.locked.length === 0, 'both shown at once: locked, then unlocked');
   await page.until(() => locksCalls().length === 1, 'the first POST');
   await sleep(300);                                          // the first reply is still out
@@ -1195,8 +1315,8 @@ test('page (browser): a lock request that gets no answer fails after its time, w
   // 3 s for an answer: the second click has to land within them also on a slow run. The hold is longer, so it is not what ends the first change.
   const page = await openPage('?hold=9000&reply=3000');
   await page.until((x) => x.sections.length === 1 && x.sections[0].rows.length === 4, 'the rows');
-  await page.click(rowSel(A) + ' .lockbtn');                 // sent, and never answered
-  await page.click(rowSel(B) + ' .lockbtn');                 // waits behind it
+  await page.act(A, 'lock');                 // sent, and never answered
+  await page.act(B, 'lock');                 // waits behind it
   let s = await page.until((x) => x.locked.length === 2, 'both changes shown at once');
   await page.until(() => locksCalls().length >= 1, 'the first POST');
   assert.deepEqual(locksCalls(), [{ set: { [A]: 2 }, move: {}, clear: [] }], 'the first is out, the second waits');
@@ -1205,7 +1325,7 @@ test('page (browser): a lock request that gets no answer fails after its time, w
   await sleep(400);
   assert.equal(locksCalls().length, 1, 'the change that waited is not sent on top of a request nobody knows the fate of');
   assert.deepEqual((await page.sample()).locked, [], 'and it is not shown as done any more');
-  await page.click(rowSel(C) + ' .lockbtn');                 // the page works on
+  await page.act(C, 'lock');                 // the page works on
   await page.until(() => locksCalls().length === 2, 'the next change to go out');
   assert.deepEqual(locksCalls()[1], { set: { [C]: 1 }, move: {}, clear: [] });
   // answered, not only drawn: the reply marks the pending change (a failure would remove it), and a marked change ends when a snapshot agrees
@@ -1218,7 +1338,7 @@ test('page (browser): a lock request that gets no answer fails after its time, w
   for (let i = 0; i < 25 && pending !== 0; i++) { await sleep(100); pending = await page.eval('Object.keys(state.pendingLocks).length'); }
   assert.equal(pending, 0, 'and the change ends when a snapshot agrees');
   assert.deepEqual((await page.sample()).locked, [C], 'the card is locked as the server says');
-  await page.click(rowSel(D) + ' .lockbtn');                 // and the queue is free behind it
+  await page.act(D, 'lock');                 // and the queue is free behind it
   await page.until(() => locksCalls().length === 3, 'a further change to go out');
   fake.locks = locksOk;
   fake.snapshot = snapshotOf(boardRows(), auto);
@@ -1239,8 +1359,8 @@ test('page (browser): a lock change that waits behind a slow reply is held until
   };
   const page = await openPage('?hold=1500');
   await page.until((x) => x.sections.length === 1 && x.sections[0].rows.length === 4, 'the rows');
-  await page.click(rowSel(A) + ' .lockbtn');
-  await page.click(rowSel(A) + ' .lockbtn');
+  await page.act(A, 'lock');
+  await page.act(A, 'lock');
   const clicked = Date.now();
   await page.until((x) => x.locked.length === 0, 'locked, then unlocked, both shown at once');
   await sleep(Math.max(0, clicked + 1750 - Date.now()));     // a hold counted from the click would be over, the snapshots say "locked", the unlock still waits to be sent
@@ -1273,23 +1393,46 @@ test('page: placeRows puts every row once whatever the order it gets them in: al
   await page.close();
 });
 
-test('page: the keyboard keeps its place across a render: a focused lock button can be pressed twice, a focused card keeps the focus through the polls, and of three copy buttons the same one gets it back', opts, async () => {
+test('page: the keyboard keeps its place across a render: a focused ⋯ keeps the focus through the polls, the menu it opens keeps the focus on its item while polls land, Enter locks and Shift+F10 opens it again to unlock; a focused row keeps the focus; of the copy buttons the same one gets it back', opts, async () => {
   fake.calls.length = 0;
   fake.snapshot = snapshotOf(boardRows({ [A]: { name: 'agent-a', transcriptPath: 'C:\\x\\a.jsonl' } }), auto);
   const page = await openPage();
   await page.until((x) => x.sections.length === 1 && x.sections[0].rows.length === 4, 'the rows');
-  await page.eval('document.querySelector(' + JSON.stringify(rowSel(A) + ' .lockbtn') + ').focus(); document.activeElement.click(); true');
-  let s = await page.until((x) => x.locked.length === 1, 'locked');
-  assert.deepEqual([s.focusedIn, s.focusedAct], [A, 'lock'], 'the new lock button of the same card holds the focus');
-  await page.eval('document.activeElement.click(); true');
-  s = await page.until((x) => x.locked.length === 0, 'unlocked by the second press, without focusing again');
-  assert.deepEqual([s.focusedIn, s.focusedAct], [A, 'lock']);
+  const focusedItem = () => page.eval('document.activeElement && document.activeElement.closest && document.activeElement.closest("#menu") ? document.activeElement.getAttribute("data-act") : null');
+  await page.eval('document.querySelector(' + JSON.stringify(rowSel(A)) + ').focus(); true');
+  await page.press('Tab');                                   // the id
+  await page.press('Tab');                                   // the ⋯, shown while its row has the focus
+  assert.equal(await page.eval('document.activeElement.getAttribute("data-act")'), 'menu');
+  await sleep(700);                                          // two or three polls, each one a render
+  let s = await page.sample();
+  assert.deepEqual([s.focusedIn, s.focusedAct], [A, 'menu'], 'the new ⋯ of the same row holds the focus');
+  await page.press('Enter');
+  s = await page.until((x) => x.menuOpen === A, 'the menu, opened by the keyboard');
+  assert.equal(await focusedItem(), 'steps', 'its first item has the focus');
+  await sleep(700);                                          // polls land while the menu is open
+  for (let k = 0; k < 4; k++) await page.press('ArrowDown');   // past details, copy id and rename to the lock
+  await sleep(700);
+  assert.equal(await focusedItem(), 'lock', 'the focus stayed on the item through the polls');
+  await page.press('Enter');
+  s = await page.until((x) => x.locked.length === 1 && x.menuOpen === null, 'locked from the menu');
+  assert.deepEqual([s.focusedIn, s.focusedAct], [A, null], 'the focus is back on its row');
+  await page.press('F10', 8);                                // Shift+F10 on the focused row
+  await page.until((x) => x.menuOpen === A, 'the menu by Shift+F10');
+  assert.equal(await page.eval('Array.prototype.map.call(document.querySelectorAll("#menu .mi"), function (b) { return b.textContent; })[4]'), 'Unlock');
+  for (let k = 0; k < 4; k++) await page.press('ArrowDown');
+  await page.press('Enter');
+  s = await page.until((x) => x.locked.length === 0 && x.menuOpen === null, 'unlocked from the menu');
+  await page.press('F10', 8);
+  await page.until((x) => x.menuOpen === A, 'the menu once more');
+  await page.press('Escape');
+  s = await page.until((x) => x.menuOpen === null, 'Escape closes it');
+  assert.deepEqual([s.focusedIn, s.focusedAct, s.locked], [A, null, []], 'the focus is back on the row and nothing ran');
   await page.eval('document.querySelector(' + JSON.stringify(rowSel(C)) + ').focus(); true');
   await sleep(700);                                          // two or three polls, each one a render
   s = await page.sample();
   assert.deepEqual([s.focusedIn, s.focusedAct], [C, null], 'a focused card keeps the focus through the polls');
-  // the agent name, the id and the transcript path of a row are three buttons with the action "copyval"
-  await page.click(rowSel(A) + ' .iconbtn.info');
+  // the id on the row and the id, agent name and transcript path in its details are buttons with the action "copyval"
+  await page.act(A, 'details');
   await page.until((x) => x.details.some((d) => d.indexOf(A + '=') === 0 && /transcript/.test(d)), 'the details');
   const pathButton = 'Array.prototype.slice.call(document.querySelectorAll(' + JSON.stringify(rowSel(A) + ' .details .copyval') + ')).pop()';
   assert.ok(await page.eval('document.querySelectorAll(' + JSON.stringify(rowSel(A) + ' [data-act="copyval"]') + ').length') >= 3, 'three or more copy buttons on the row');
@@ -1302,22 +1445,25 @@ test('page: the keyboard keeps its place across a render: a focused lock button 
   await page.close();
 });
 
-test('page: the focus follows the id button when the agent name before it goes and comes back: a press copies the id both times', opts, async () => {
+test('page: the focus follows a copy button of the details when the agent name line before it goes and comes back: a press copies the same value both times', opts, async () => {
   fake.calls.length = 0;
-  fake.snapshot = snapshotOf(boardRows({ [A]: { name: 'agent-a' } }), auto);
+  const path = 'C:\\x\\a.jsonl';
+  fake.snapshot = snapshotOf(boardRows({ [A]: { name: 'agent-a', transcriptPath: path } }), auto);
   const page = await openPage();
-  await page.until((x) => x.agents.length === 1, 'the agent name on the card');
-  await page.eval('window.__copied = null; document.querySelector(' + JSON.stringify(rowSel(A) + ' .sid') + ').focus(); true');
-  fake.snapshot = snapshotOf(boardRows(), auto);             // the name is gone: the id button is now the first copy button of the row
-  await page.until((x) => x.agents.length === 0, 'the card without the agent name');
+  await page.until((x) => x.rows.includes(A), 'the rows');
+  await page.act(A, 'details');
+  await page.until((x) => x.agents.length === 1, 'the agent name in the details');
+  await page.eval('window.__copied = null; document.querySelector(' + JSON.stringify(rowSel(A) + ' .details [data-key="transcript path"]') + ').focus(); true');
+  fake.snapshot = snapshotOf(boardRows({ [A]: { transcriptPath: path } }), auto);   // the name is gone: the path button moves up a line
+  await page.until((x) => x.agents.length === 0, 'the details without the agent name');
   await page.eval('document.activeElement.click(); true');
   let s = await page.until((x) => x.copied !== null, 'a copy after the agent name went');
-  assert.equal(s.copied, A, 'the id: the focus stayed on the id button, it did not fall back to the card');
-  fake.snapshot = snapshotOf(boardRows({ [A]: { name: 'agent-a' } }), auto);   // the name is back: the id button is the second again
+  assert.equal(s.copied, path, 'the path: the focus stayed on its button, it did not fall back to the row');
+  fake.snapshot = snapshotOf(boardRows({ [A]: { name: 'agent-a', transcriptPath: path } }), auto);   // the name is back above it
   await page.until((x) => x.agents.length === 1, 'the agent name is back');
   await page.eval('window.__copied = null; document.activeElement.click(); true');
   s = await page.until((x) => x.copied !== null, 'a copy after the agent name came back');
-  assert.equal(s.copied, A, 'the id again, not the agent name that now stands before it');
+  assert.equal(s.copied, path, 'the path again, not the agent name that now stands before it');
   await page.close();
 });
 
@@ -1327,9 +1473,9 @@ test('page: lock then unlock in a row: a snapshot that knows only the first writ
   fake.locks = () => Object.assign(locksOk(), { delayMs: 1500 });
   const page = await openPage();
   await page.until((x) => x.sections.length === 1 && x.sections[0].rows.length === 4, 'the rows');
-  await page.click(rowSel(A) + ' .lockbtn');
+  await page.act(A, 'lock');
   await page.until((x) => x.locked.length === 1, 'locked');
-  await page.click(rowSel(A) + ' .lockbtn');
+  await page.act(A, 'lock');
   await page.until((x) => x.locked.length === 0, 'unlocked');
   const polled = async (count) => { const from = fake.polls; while (fake.polls < from + count) await sleep(20); await sleep(80); };   // that many polls answered, and rendered
   await polled(2);                                           // polls from before both writes: they agree with "unlocked" by chance
@@ -1350,14 +1496,14 @@ test('page: lock then unlock in a row: a snapshot that knows only the first writ
 test('page (webview): the lock button posts a locks message with a seq; a failed locksResult for that seq frees the card and shows the notice; a good one holds until the snapshot agrees', opts, async () => {
   const page = await openWebviewPage(snapshotOf(boardRows(), auto));
   const locksPosted = (s) => s.posted.filter((m) => m.type === 'locks');
-  await page.click(rowSel(A) + ' .lockbtn');
+  await page.act(A, 'lock');
   let s = await page.until((x) => locksPosted(x).length === 1, 'the locks message');
   assert.deepEqual(locksPosted(s)[0], { type: 'locks', set: { [A]: 2 }, move: {}, clear: [], seq: 1 });
   assert.deepEqual(s.locked, [A], 'locked at once');
   await page.host({ type: 'locksResult', ok: false, seq: 1, message: 'EACCES: permission denied' });
   s = await page.until((x) => x.notice !== null, 'the notice');
   assert.deepEqual([s.notice, s.locked], ['lock failed: EACCES: permission denied', []], 'the reply reached the page over the message path');
-  await page.click(rowSel(A) + ' .lockbtn');
+  await page.act(A, 'lock');
   s = await page.until((x) => locksPosted(x).length === 2, 'the second message');
   assert.equal(locksPosted(s)[1].seq, 2);
   await page.host({ type: 'locksResult', ok: true, seq: 2, message: '' });
@@ -1373,18 +1519,177 @@ test('page (webview): the lock button posts a locks message with a seq; a failed
   await page.close();
 });
 
-test('page: rows still render their buttons, with Steps in place for a session that has a transcript (regression)', opts, async () => {
+test('page: rows still offer their actions, in the menu now, with Steps first for a session that has a transcript (regression)', opts, async () => {
   fake.snapshot = snapshotOf([
     row(A, 'With transcript', 'idle', { transcriptPath: 'C:\\x\\a.jsonl' }),
     row(B, 'No transcript', 'idle', { pid: 200, transcriptPath: null }),
   ]);
   const page = await openPage();
   const s = await page.until((x) => x.rows.includes(A) && x.rows.includes(B), 'both rows');
-  const kindsOf = (sid) => (s.actionKinds.find((x) => x.indexOf(sid + '=') === 0) || '').split('=')[1].split(',');
-  assert.deepEqual(kindsOf(A), ['steps', 'details', 'retitle', 'mute', 'archive', 'end'], 'the row with a transcript carries Steps ahead of the other buttons, order otherwise unchanged');
-  assert.deepEqual(kindsOf(B), ['details', 'retitle', 'mute', 'archive', 'end'], 'no transcript: no Steps button, the rest unchanged');
-  const title = await page.eval('document.querySelector(' + JSON.stringify(rowSel(A) + ' .iconbtn.steps') + ').title');
-  assert.equal(title, 'Steps', 'the row button\'s tooltip is just Steps');
-  await page.click(rowSel(A) + ' .iconbtn.steps');
+  assert.equal(s.rows.length, 2);
+  assert.deepEqual(await page.menu(A), ['steps', 'details', 'copyval', 'retitle', 'lock', 'mute', 'archive', 'end'], 'the row with a transcript offers Steps ahead of the other items');
+  assert.deepEqual(await page.menu(B), ['details', 'copyval', 'retitle', 'lock', 'mute', 'archive', 'end'], 'no transcript: no Steps, the rest unchanged');
+  await page.openMenu(A);
+  assert.equal(await page.eval('document.querySelector("#menu .mi[data-act=steps] .lbl").textContent'), 'Steps', 'the item says just Steps');
+  await page.press('Escape');
+  await page.act(A, 'steps');
+  await page.close();
+});
+
+// -- one row per session, its light and its menu ---------------------------------------------
+
+/** Wait until the fake API has answered `count` more polls and the page had a moment to draw them. */
+async function polls(count) { const from = fake.polls || 0; while ((fake.polls || 0) < from + count) await sleep(20); await sleep(80); }
+
+test('page: one 24 px line per row; the light shows the state by shape (diamond needs you, dot in a ring answered, dot working, small dot idle, ring kept, none ended), its label says it in words and the tooltip starts with the words and since when; the context number shows only past the save line', opts, async () => {
+  fake.calls.length = 0;
+  const snap = snapshotOf([], Object.assign({ order: { show: 'auto' } }));
+  const at = snap.at;
+  const H = '45454545-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  snap.sessions = [
+    row(A, 'Waits', 'waiting', { statusUpdatedAt: at - 4 * 60000, activityAt: at - 4 * 60000 }),
+    row(B, 'Works', 'busy', { pid: 200, workingSince: at - 100000, activityAt: at - 100000 }),
+    row(C, 'Answered', 'idle', { pid: 300, unseen: true, unseenAt: at - 2 * 60000, activityAt: at - 2 * 60000 }),
+    row(D, 'Rests', 'idle', { pid: 400, activityAt: at - 3 * 60000, contextTokens: 95000, pct: 95 }),
+    row(E, 'Full', 'idle', { pid: 500, activityAt: at - 5 * 60000, contextTokens: 100000, pct: 100 }),
+  ];
+  snap.ended = [ended(F, 'Was open', { kept: true, activityAt: at - 6 * 60000 }), ended(H, 'Long done', { activityAt: at - 60 * 60000 })];
+  fake.snapshot = snap;
+  const page = await openPage();
+  const s = await page.until((x) => x.rows.length === 7, 'the rows');
+  const of = (list, id) => (list.find((x) => x.startsWith(id + '=')) || '').slice(id.length + 1);
+  assert.deepEqual([A, B, C, D, F, H].map((id) => of(s.lights, id)), ['waiting', 'busy', 'unseen', 'idle', 'kept', 'ended']);
+  assert.deepEqual([A, B, C, D, F, H].map((id) => of(s.statusWords, id)), ['needs you: permission prompt', 'working', 'answered, not opened', 'idle', 'kept', 'ended']);
+  assert.deepEqual([A, B, C, D, F, H].map((id) => of(s.statusLines, id)), [
+    'needs you: permission prompt · waiting 4m', 'working 1m 40s', 'answered 2m ago, not opened since', 'idle 3m',
+    'kept: it was running when its window closed; a click resumes it', 'ended · last message 1h ago',
+  ]);
+  const geo = await page.eval('Array.prototype.map.call(document.querySelectorAll("#sections .row[data-session]"), function (r) {'
+    + ' var line = r.querySelector(".line"); var st = document.getElementById(r.getAttribute("aria-describedby"));'
+    + ' var light = getComputedStyle(r.querySelector(".light"), "::before");'
+    + ' return { id: r.getAttribute("data-session"), h: Math.round(line.getBoundingClientRect().height), tip: r.title.split(String.fromCharCode(10))[0], described: st ? st.textContent : null, role: r.getAttribute("role"),'
+    + ' shape: { w: light.width, radius: light.borderRadius, rotate: light.transform !== "none", border: light.borderTopWidth, display: light.display },'
+    + ' ctx: (r.querySelector(".ctxn") || {}).textContent || null, ctxLevel: r.querySelector(".ctxn") ? r.querySelector(".ctxn").className : null }; })');
+  const g = (id) => geo.find((x) => x.id === id);
+  assert.ok(geo.every((x) => x.h === 24), 'one 24 px line each: ' + JSON.stringify(geo.map((x) => x.h)));
+  assert.ok(geo.every((x) => x.tip === of(s.statusLines, x.id) && x.described === x.tip && x.role === 'listitem'), 'the tooltip and what a screen reader hears start with the status line');
+  assert.deepEqual([g(A).shape.rotate, g(A).shape.radius], [true, '0px'], 'needs you: a square turned into a diamond');
+  assert.deepEqual([parseFloat(g(C).shape.border) >= 1, g(C).shape.radius], [true, '50%'], 'answered: a dot inside a ring (the browser rounds the ring to whole device pixels)');
+  assert.deepEqual([g(B).shape.w, g(D).shape.w], ['7px', '6px'], 'working a dot, idle a smaller one');
+  assert.deepEqual([parseFloat(g(F).shape.border) >= 1, g(H).shape.display], [true, 'none'], 'kept a ring, ended no light');
+  assert.deepEqual([g(D).ctx, g(D).ctxLevel, g(E).ctx, g(E).ctxLevel, g(B).ctx], ['95%', 'ctxn warn', '100%', 'ctxn crit', null], 'past the save line warn, at the compact line crit, else nothing');
+  await page.close();
+});
+
+test('page: hovering a row shows ⋯ in place of the time and keeps the id; the width of the line does not change; leaving brings the time back', opts, async () => {
+  fake.calls.length = 0;
+  fake.snapshot = snapshotOf([row(A, 'Spike', 'idle'), row(B, 'Other', 'idle', { pid: 200 })]);
+  const page = await openPage();
+  await page.until((x) => x.rows.length === 2, 'the rows');
+  const look = () => page.eval('(function () { var r = document.querySelector(' + JSON.stringify(rowSel(A)) + '); var age = r.querySelector(".tm .age"), more = r.querySelector(".tm .more"), sid = r.querySelector(".sid");'
+    + ' return { age: getComputedStyle(age).visibility, more: getComputedStyle(more).opacity, sid: getComputedStyle(sid).visibility, sidRight: Math.round(sid.getBoundingClientRect().right), titleW: Math.round(r.querySelector(".title").getBoundingClientRect().width) }; })()');
+  await page.pointer('#counts', 'move');
+  const before = await look();
+  assert.deepEqual([before.age, before.more, before.sid], ['visible', '0', 'visible'], 'the time shows, ⋯ does not');
+  await page.pointer(rowSel(A) + ' .title', 'move');
+  const over = await look();
+  assert.deepEqual([over.age, over.more, over.sid], ['hidden', '1', 'visible'], 'under the pointer: ⋯ in place of the time, the id stays');
+  assert.deepEqual([over.sidRight, over.titleW], [before.sidRight, before.titleW], 'nothing moves');
+  await page.pointer('#counts', 'move');
+  const after = await look();
+  assert.deepEqual([after.age, after.more], ['visible', '0']);
+  await page.close();
+});
+
+test('page: a right-click on a row opens its menu at the pointer; Escape closes it and gives the focus back to the row; a press outside closes it too', opts, async () => {
+  fake.calls.length = 0;
+  fake.snapshot = snapshotOf([row(A, 'Spike', 'idle'), row(B, 'Other', 'idle', { pid: 200 })]);
+  const page = await openPage();
+  await page.until((x) => x.rows.length === 2, 'the rows');
+  const at = await page.pointer(rowSel(A) + ' .title', 'right');
+  let s = await page.until((x) => x.menuOpen === A, 'the menu at the pointer');
+  const pos = await page.eval('(function () { var r = document.getElementById("menu").getBoundingClientRect(); return { left: r.left, top: r.top, width: r.width }; })()');
+  assert.deepEqual([Math.round(pos.width), Math.abs(pos.top - at.y) < 2], [180, true], '180 px wide, its top at the pointer');
+  assert.deepEqual(s.menuItems, ['details', 'copyval', 'retitle', 'lock', 'mute', 'archive', 'end'], 'what the row offers');
+  await page.press('Escape');
+  s = await page.until((x) => x.menuOpen === null, 'closed by Escape');
+  assert.deepEqual([s.focusedIn, s.focusedAct], [A, null], 'the focus is back on the row');
+  await page.pointer(rowSel(B) + ' .title', 'right');
+  await page.until((x) => x.menuOpen === B, 'the menu of the other row');
+  await page.pointer('#counts');
+  s = await page.until((x) => x.menuOpen === null, 'closed by a press outside');
+  assert.equal(fake.calls.filter((c) => /^\/api\/(focus|seen)\//.test(c.path)).length, 0, 'neither the right-click nor the press outside opened a session');
+  await page.close();
+});
+
+test('page: End in the menu puts the focus on End?, which waits while it has the focus, across polls and past its 3 s; Enter ends; Escape, Tab and a press elsewhere keep the session', opts, async () => {
+  fake.calls.length = 0;
+  fake.snapshot = snapshotOf([row(A, 'Spike', 'idle'), row(B, 'Other', 'idle', { pid: 200 })]);
+  fake.end = () => ({ status: 200, body: { ok: true, code: 'ended' } });
+  const page = await openPage();
+  await page.until((x) => x.rows.length === 2, 'the rows');
+  await page.act(B, 'end');
+  let s = await page.until((x) => x.confirmText === 'End?', 'the confirm');
+  assert.deepEqual([s.focusedIn, s.focusedAct], [B, 'end'], 'the confirm has the focus');
+  assert.equal(await page.eval('document.getElementById("live").textContent'), 'Press Enter to end it, Escape to keep it');
+  await page.press('Escape');
+  s = await page.until((x) => x.confirmText === null, 'Escape keeps it');
+  assert.deepEqual([s.focusedIn, s.focusedAct, endCalls(B).length], [B, null, 0], 'the focus back on the row, nothing ended');
+  await page.act(B, 'end');
+  await page.until((x) => x.confirmText === 'End?', 'the confirm again');
+  await page.press('Tab');
+  s = await page.until((x) => x.confirmText === null, 'Tab keeps it');
+  assert.equal(endCalls(B).length, 0);
+  await page.act(B, 'end');
+  await page.until((x) => x.confirmText === 'End?', 'and again');
+  await page.pointer('#counts');
+  s = await page.until((x) => x.confirmText === null, 'a press elsewhere keeps it');
+  assert.equal(endCalls(B).length, 0);
+  await page.act(A, 'end');
+  await page.until((x) => x.confirmText === 'End?', 'the confirm on A');
+  await sleep(3600);                                         // past its 3 s, and a dozen polls redrew the row
+  s = await page.sample();
+  assert.deepEqual([s.confirmText, s.focusedIn, s.focusedAct], ['End?', A, 'end'], 'held while it has the focus');
+  await page.press('Enter');
+  s = await page.until((x) => !x.rows.includes(A), 'ended');
+  assert.deepEqual([endCalls(A).map((c) => c.query), endCalls(B).length], [[''], 0]);
+  await page.close();
+});
+
+test('page: a menu item that no longer applies when it is chosen does nothing and the notice says why; a menu whose row leaves the page closes', opts, async () => {
+  fake.calls.length = 0;
+  fake.snapshot = snapshotOf([row(A, 'Spike', 'idle'), row(B, 'Other', 'idle', { pid: 200 })]);
+  const page = await openPage();
+  await page.until((x) => x.rows.length === 2, 'the rows');
+  await page.openMenu(A);
+  assert.ok((await page.sample()).menuItems.includes('archive'));
+  fake.snapshot = snapshotOf([row(A, 'Spike', 'waiting', { archived: true, archivedBy: 'board' }), row(B, 'Other', 'idle', { pid: 200 })]);   // archived elsewhere meanwhile
+  await polls(2);
+  let s = await page.sample();
+  assert.deepEqual([s.menuOpen, s.menuItems.includes('archive')], [A, true], 'the open menu is not redrawn by a poll');
+  await page.pointer('#menu .mi[data-act="archive"]', 'click', false);
+  s = await page.until((x) => x.notice !== null, 'the notice');
+  assert.equal(s.notice, '“Archive” no longer applies to this session');
+  assert.deepEqual([s.confirmText, s.menuOpen, endCalls(A).length], [null, null, 0], 'no confirm, nothing sent');
+  await page.openMenu(B);
+  fake.snapshot = snapshotOf([row(A, 'Spike', 'waiting', { archived: true, archivedBy: 'board' })]);   // B has gone
+  s = await page.until((x) => !x.rows.includes(B) && x.menuOpen === null, 'the menu closes with its row');
+  assert.equal(await page.eval('document.getElementById("menu").hidden'), true);
+  await page.close();
+});
+
+test('page: a poll that lands between the press on ⋯ and its release does not eat the click', opts, async () => {
+  fake.calls.length = 0;
+  fake.snapshot = snapshotOf([row(A, 'Spike', 'idle'), row(B, 'Other', 'idle', { pid: 200 })]);
+  const page = await openPage();
+  await page.until((x) => x.rows.length === 2, 'the rows');
+  const b = await page.pointer(rowSel(A) + ' [data-act="menu"]', 'move');
+  const sid = await page.eval('JSON.stringify(document.elementFromPoint(' + b.x + ', ' + b.y + ').closest(".row").getAttribute("data-session"))');
+  assert.equal(JSON.parse(sid), A);
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: b.x, y: b.y, button: 'left', clickCount: 1 }, page.sessionId);
+  await polls(2);                                            // two snapshots arrive while the button is down
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: b.x, y: b.y, button: 'left', clickCount: 1 }, page.sessionId);
+  const s = await page.until((x) => x.menuOpen === A, 'the menu opened by that click');
+  assert.equal(s.menuOpen, A);
   await page.close();
 });
