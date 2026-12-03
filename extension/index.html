@@ -205,7 +205,7 @@
   .row.muted .title { opacity: .6; }                            /* silent and uncounted, still in its place */
   .row.ending .title { opacity: .55; }
   .row mark { background: color-mix(in srgb, var(--wait) 35%, transparent); color: inherit; border-radius: 2px; }
-  .wtag { flex: 0 1 72px; min-width: 0; color: var(--dim); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .wtag { flex: 0 1 auto; max-width: 72px; min-width: 0; color: var(--dim); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .ctxn { flex: none; font-size: 11px; font-variant-numeric: tabular-nums; }
   .ctxn.warn { color: var(--warn); }
   .ctxn.crit { color: var(--crit); }

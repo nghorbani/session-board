@@ -45,9 +45,9 @@ function session(sessionId, title, status, extra) {
 
 const sessions = [
   session('57f9950b-6af0-43b1-8cf6-df44231415d6', 'Fix flaky upload test', 'waiting', { waitingFor: 'permission prompt', activityAt: now - (4) * 60000, contextTokens: 168000, pct: 18 }),
-  session('9c6e6599-150d-4902-86d7-0912fb739fb2', 'Release notes for 2.4', 'waiting', { waitingFor: 'input needed', activityAt: now - (22) * 60000, contextTokens: 94000, pct: 10, cwd: 'C:\\code\\acme\\docs', window: { id: 2, label: 'docs' } }),
+  session('9c6e6599-150d-4902-86d7-0912fb739fb2', 'Release notes for 2.4', 'waiting', { waitingFor: 'input needed', activityAt: now - (22) * 60000, contextTokens: 94000, pct: 10, cwd: 'C:\\code\\acme\\docs', window: { id: 2, label: 'docs' }, groupId: '4b6f1c2a-9d3e-4f5a-8b7c-1d2e3f4a5b6c' }),
   session('8de2ac3e-106d-4060-8465-ad7df94a6f7c', 'Migrate auth to OAuth', 'busy', { contextTokens: 611000, pct: 66 }),
-  session('8ea18419-65ce-4e4d-800a-fc1766733b8e', 'Refactor CSV importer', 'busy', { contextTokens: 872000, pct: 95, cwd: 'C:\\code\\acme\\api', window: { id: 3, label: 'api' } }),
+  session('8ea18419-65ce-4e4d-800a-fc1766733b8e', 'Refactor CSV importer', 'busy', { contextTokens: 872000, pct: 95, cwd: 'C:\\code\\acme\\api', window: { id: 3, label: 'api' }, groupId: '4b6f1c2a-9d3e-4f5a-8b7c-1d2e3f4a5b6c' }),
   session('06011aa6-f5ad-4143-81a7-ec8d73d905d6', 'Explore vector databases', 'idle', { activityAt: now - (48) * 60000, contextTokens: 42000, pct: 5, cwd: 'C:\\code\\acme\\research', window: { id: 2, label: 'docs' }, unseen: true, lockSlot: 0 }),
   session('f012f188-e632-41b8-82a0-99a8e5855280', 'Spike: streaming parser', 'idle', { activityAt: now - (95) * 60000, contextTokens: 210000, pct: 23, archived: true }),
   session('5ec9d000-209b-466d-8118-6f18417f7a92', 'Nightly dependency bump', 'idle', { activityAt: now - (35) * 60000, contextTokens: 76000, pct: 8, cwd: 'C:\\code\\acme\\api', window: { id: 3, label: 'api' }, muted: true }),
@@ -55,6 +55,7 @@ const sessions = [
 
 const snapshot = {
   at: now, stale: false, error: null, limits: { compact: 920000, save: 846400 }, platform: 'win32', sessions, thisWindowId: 1, order: { show: 'auto' },
+  groups: [{ id: '4b6f1c2a-9d3e-4f5a-8b7c-1d2e3f4a5b6c', name: 'Release 2.4', order: 0, folded: false, members: 2 }],
   ended: [
     { sessionId: '3f1c9a20-7b44-4c1e-9d2a-5e8f0b6a1c33', status: 'ended', live: false, title: 'Upload retry policy review', lastPrompt: null, cwd: 'C:/code/acme/webapp', transcriptPath: 'C:/Users/dev/.claude/projects/C--code-acme-webapp/3f1c9a20.jsonl', path: 'C:/Users/dev/.claude/projects/C--code-acme-webapp/3f1c9a20.jsonl', folder: 'C--code-acme-webapp', activityAt: now - (190) * 60000, hasTranscript: true, archived: false, window: { id: 1, label: 'webapp' } },
     { sessionId: '8b7e2d41-1a90-4f3b-8c6d-2e4a9f0c7b15', status: 'ended', live: false, title: 'Login page copy changes', lastPrompt: null, cwd: 'C:/code/acme/webapp', transcriptPath: 'C:/Users/dev/.claude/projects/C--code-acme-webapp/8b7e2d41.jsonl', path: 'C:/Users/dev/.claude/projects/C--code-acme-webapp/8b7e2d41.jsonl', folder: 'C--code-acme-webapp', activityAt: now - (1500) * 60000, hasTranscript: true, archived: false, window: { id: 1, label: 'webapp' } },

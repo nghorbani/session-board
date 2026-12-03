@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.14.0
+
+- Every session is one line now. The actions that sat on the card (Steps, Details, Rename, Lock, Mute, Archive, End) are under ⋯ at the end of the row, which shows when you point at the row, and under a right-click on it; Shift+F10 opens the same menu on a focused row
+- A light at the start of the row shows the state by colour and by shape: an amber diamond needs you, a green dot in a ring answered and not opened, a blue dot working, a small grey dot idle, a grey ring kept after a restart, no light ended. Pointing at the row or at its light says the state in words and since when. In a light theme the lights take darker shades
+- The row keeps the first 8 characters of the session id, and a click copies the full id. The time sits at the end of the row and gives way to ⋯ when you point at it
+- The context bar is gone: a number shows on the row when the context is past the save line or at the compact line, and Details shows the full count. The chips, the agent name and the window name moved into the row's tooltip and Details
+- Groups: + group in the header makes one, and Move to group in a row's menu puts a session in it, from any window. Groups come first, above the window sections, which list the sessions in no group. A group's menu renames it, moves it up or down and deletes it; its sessions then go back to their windows. Groups are shared by every window and survive restarts, and an archived session keeps its group
+- A lock counts in the list it was made in: a group or a window section. A lock made by 0.13.0 is a window lock. Run 0.14.0 in every window: a 0.13.0 window shows grouped sessions in their windows and can turn a group lock into a window lock
+- End and Archive still ask once more: End? takes the place of the id and the time, waits while it has the focus, and Escape, Tab or a click elsewhere keeps the session
+- A click is no longer lost when the board redraws between the press and the release
+- Browser front end: `POST /api/groups` takes one change as a JSON body, and `POST /api/locks` takes `within`
+
 ## 0.13.0
 
 - The rows come in the order of Claude Code's own session list: sessions that are working sit on top, every other session follows by the time of its last message, yours or Claude's. Running and ended sessions are one list per window; the ended ones no longer sit below the running ones

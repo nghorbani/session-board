@@ -2,9 +2,13 @@
 
 Your Claude Code sessions at a glance, across every VS Code window: who is waiting for you,
 who is working, how much context each has used, and how much of your usage limits is left.
-Click a row to jump to that session, ✕ to end it, and search every session on disk by title
-or content. ≡ opens a session's steps: what it printed, asked and did, to read, search and
-comment on.
+A row's actions (Steps, Details, Rename, Move to group, Lock, Mute, Archive, End) are under ⋯
+at the end of the row, which shows when you point at it, or under a right-click on the row.
+
+Every session is one line: a light for its state, its title, the first 8 characters of its id
+and the time. Click a row to jump to that session, and search every session on disk by title
+or content. Groups of your own collect sessions from any window under a topic. Steps shows a
+session's story: what it printed, asked and did, to read, search and comment on.
 
 ![Session Board in the sidebar, with example sessions](https://github.com/nghorbani/session-board/raw/HEAD/extension/media/board.png)
 
@@ -43,20 +47,20 @@ Anthropic; it reads the local files and CLI output that Claude Code leaves on yo
   "ended", "Untitled" when they have no title. Like Claude Code, it leaves out sessions run by scripts (`claude -p`, the SDK)
   unless `claudeCode.claudeProcessWrapper` is set, and a git worktree's sessions show in a
   window opened on that worktree. The heading reads `1 + 18 ended`. A click resumes one in its
-  window; ⤓ archives it (the transcript moves to the board's archive, so Claude Code's list
-  drops it too, and search still finds it).
+  window; Archive in its menu puts it away (the transcript moves to the board's archive, so
+  Claude Code's list drops it too, and search still finds it).
 - **auto | running | all**: the switch in the header picks what the sections hold, board-wide.
   auto (the default): what Claude Code lists, the running sessions and the ended ones that
   are not archived. running: the running sessions, and the ones a restart ended (next item).
-  all: the archived ones too, after the others, each with its chip ("archived" here or
-  "archived in Claude Code"); ⤒ brings back one the board archived, and a click resumes any
-  of them.
+  all: the archived ones too, after the others, dimmed, their status saying "archived here"
+  or "archived in Claude Code"; Unarchive in the menu brings back one the board archived, and
+  a click resumes any of them.
 - **After a restart**: a session ends with its window, so closing VS Code or restarting its
   extensions ends every session of that window. The board remembers which sessions were
-  running there. When a window is open on the same folder again, their cards are back in its
-  section, marked ended, in the order of their last message and with their locks, also when
-  the switch is on running. A click resumes one in place, ⤓ puts one away, and a card whose
-  session runs again is a running card. A session you end while its window stays open leaves
+  running there. When a window is open on the same folder again, their rows are back in its
+  section with a grey ring for a light, in the order of their last message and with their
+  locks, also when the switch is on running. A click resumes one in place, Archive puts one
+  away, and a row whose session runs again is a running row. A session you end while its window stays open leaves
   the board as before. Not kept: a session without a window, the sessions of a window without
   a folder, and a session started with a working directory outside its window's folder. A
   window that still runs an older board keeps nothing until it reloads.
@@ -64,27 +68,44 @@ Anthropic; it reads the local files and CLI output that Claude Code leaves on yo
   `Filter "cuvis-ai-6c": 1 of 17 sessions`, with a clear button (Esc does the same).
 - **The number on a heading** counts the sessions in that section that wait for you (amber)
   or are unseen (green). It goes down as you answer or open them.
-- Each row: the session's title (Claude Code's: a rename wins over the generated title; a
-  session with neither shows its last prompt, else "Untitled"), its agent name (the one other
-  Claude sessions use for it, such as `cuvis-ai-6c`, when it differs from the title),
-  "Session" and the first 8 characters of its id, its folder, status, a context bar, and time
-  in that state. **A click on an id copies it**: the agent name copies the name, "Session
-  f8005c0d" copies the full id. ⓘ folds out a details line: the full id, the agent name, when
-  the session started, its process, its window and its transcript path; a click on a value
-  copies it. Search finds a session by its id, typed bare or as Claude Code shows it
-  (`Session f8005c0d`).
-- **Muted**: a muted session stays in its place in its window section, marked "muted" and
+- **Each row is one line**: the light, the session's title (Claude Code's: a rename wins over
+  the generated title; a session with neither shows its last prompt, else "Untitled"), marks,
+  the first 8 characters of its id and the time since its last message (since it started
+  working, for a working session). **The light says the state by colour and by shape**: an
+  amber diamond needs you (the row is tinted too), a green dot in a ring answered and not
+  opened since (opening it or sending a new prompt clears it), a blue dot working (it pulses
+  unless your system asks for less motion), a small grey dot idle, a grey ring kept after a
+  restart, no light ended. Pointing at a row or at its light says the state in words and
+  since when ("permission prompt · waiting 4m", "working 1m 40s", "answered 2m ago, not
+  opened since"). Marks: a lock when the row keeps its place, a struck bell when it is muted,
+  and a context number when the context is past the save line (amber) or at the compact line
+  (red). **A click on the id copies the full id.** Details in the menu folds out the status,
+  the full id, the agent name (the one other Claude sessions use for it, such as
+  `cuvis-ai-6c`), when the session started, its process, its window, its context and its
+  transcript path; a click on a value copies it. Search finds a session by its id, typed bare
+  or as Claude Code shows it (`Session f8005c0d`).
+- **Groups**: + group in the header starts one; type its name and press Enter (Escape drops
+  it). A group takes sessions from any window: Move to group in a row's menu, or New group…
+  there to start one with that row in it. Groups come first, in their order, above a line;
+  the window sections below list the rows in no group. A grouped row of another window names
+  that window. A group's menu (⋯ on its head, a right-click, or Shift+F10 on a focused head)
+  renames it (F2 does too), moves it up or down, and deletes it: its sessions go back to their
+  windows and nothing is ended or archived. Groups, their order and their folding are shared
+  by every window and the browser page and survive restarts; an archived session keeps its
+  group and is back in it when unarchived.
+- **Muted**: a muted session stays in its place in its section, marked with a struck bell and
   dimmed, waiting or not. It raises no toast and no notification and counts nowhere: not on
   the section's number, in the counts line, the title or the activity-bar badge. The flag is
   shared by every window and the browser page, survives restarts, and lasts as long as the
   session can still be resumed.
-- **Lock a card in place**: every card has a rail on its left edge with a grip and a lock.
-  The lock keeps the card at its place in the list (third stays third) while the others sort
-  around it, also when you write in it; click it again and the card goes back into the order.
-  Drag a card by the grip onto another card of the same section, or focus it and press
-  Alt+Up or Alt+Down: it moves there and is locked there. A locked card holds its place in
-  whatever the switch shows. Locks are shared by every window and the browser page and
-  survive restarts; a session that is archived, here or in Claude Code, loses its lock.
+- **Lock a row in place**: Lock in place in a row's menu keeps it at its place in its list
+  (third stays third) while the others sort around it, also when you write in it; Unlock puts
+  it back into the order. Drag a row by the grip that shows at its left edge when you point at
+  it onto another row of the same list, or focus it and press Alt+Up or Alt+Down: it moves
+  there and is locked there. A lock counts in the list it was made in: a group, or the window
+  section. A locked row holds its place in whatever the switch shows. Locks are shared by every
+  window and the browser page and survive restarts; a session that is archived, here or in
+  Claude Code, loses its lock.
 - The badge on the activity-bar icon is the number of sessions waiting on you, muted ones
   excepted.
 
@@ -106,7 +127,7 @@ Anthropic; it reads the local files and CLI output that Claude Code leaves on yo
 - **Click a row**: the session opens where you keep Claude Code (sidebar or editor tab), in
   the window that owns it, and that window comes to the front. Without a mapped window the
   resume command is copied instead.
-- **✎ renames the session in Claude Code** with a title suggested from its progress so far:
+- **Rename… renames the session in Claude Code** with a title suggested from its progress so far:
   one short haiku call over the recent prompts and the last answer (a few KB of the
   transcript, passed through your own `claude` command the way a prompt would be), hook-free
   and without tools. The board keeps no titles of its own:
@@ -119,23 +140,24 @@ Anthropic; it reads the local files and CLI output that Claude Code leaves on yo
     session's CLI writes its own name after every answer, so only Claude Code's rename sticks.
     Paste and press Enter.
   A rename made in Claude Code shows on the board with the next poll.
-- **The bell mutes the session** and the struck bell unmutes it (see Muted above). No
+- **Mute** in the menu mutes the session and **Unmute** unmutes it (see Muted above). No
   confirmation; the flag changes at once.
-- **The grip moves the card, the lock holds it**: drag the grip on the left edge onto another
-  card of its section, or press Alt+Up or Alt+Down on the focused card. No confirmation; the
-  card moves at once and is locked where it lands. The lock under the grip locks a card where
-  it is, and unlocks it.
-- **✕ ends the session** and everything it started (its subagents and tool processes).
-  Click once, then click `End?` within 3 s. Busy or waiting sessions ask once more; in-flight
-  work is lost. The transcript stays and Claude Code's picker still offers "Resume session".
-- **⤓ archives the session**: it ends it exactly like ✕ (same confirmations) and keeps it
+- **The grip moves the row, Lock in place holds it**: drag the grip at the left edge onto
+  another row of its list, or press Alt+Up or Alt+Down on the focused row. No confirmation;
+  the row moves at once and is locked where it lands.
+- **End session** ends the session and everything it started (its subagents and tool
+  processes). `End?` then takes the place of the id and the time: press Enter or click it to
+  end, Escape, Tab or a click elsewhere to keep the session. It waits while it has the focus,
+  else for 3 s. Busy or waiting sessions ask once more; in-flight work is lost. The transcript
+  stays and Claude Code's picker still offers "Resume session".
+- **Archive** ends the session exactly like End session (same confirmations) and keeps it
   off the board afterwards. It also moves the transcript from `~/.claude/projects` to
   `%LOCALAPPDATA%\SessionBoard\transcripts`, so Claude Code's session list drops it at its
   next refresh. If it runs again later (a resume), it comes back on its own only when it is
   waiting for you; "Show N archived" lists the others (with "all" they sit in their window
-  section), and ⤒ or a click on the row brings one back, transcript first. While a transcript is stowed, `claude --resume <id>` and
+  section), and Unarchive or a click on the row brings one back, transcript first. While a transcript is stowed, `claude --resume <id>` and
   Claude Code's own picker do not find the session. A session archived in Claude Code's
-  sidebar is put away here too, with the chip "archived in Claude Code"; unarchive it there.
+  sidebar is put away here too, its status saying "archived in Claude Code"; unarchive it there.
   That flag is read from VS Code's default profile; other profiles, portable installs and
   custom user-data folders are not seen.
 - **Search**: typing narrows the sections (running and ended rows) and, after a short pause,
@@ -144,9 +166,9 @@ Anthropic; it reads the local files and CLI output that Claude Code leaves on yo
   tool output); Esc or an emptied box clears. Results show live or past, the folder, up to
   two snippets, and whether the pass was partial. Click a past session to resume it in this
   window when its folder is open here; otherwise the resume command is copied and you can
-  open the folder in a new window as the first step. Archived sessions carry an `archived`
-  chip, or "archived in Claude Code"; a click on a board-archived row brings the transcript
-  back before it resumes.
+  open the folder in a new window as the first step. An archived session's status says
+  "archived here" or "archived in Claude Code"; a click on a board-archived row brings the
+  transcript back before it resumes.
 - Command palette: **Session Board: Open Session…**, **Session Board: Search Sessions…**,
   **Session Board: Refresh Usage Limits**, **Session Board: Refresh**. Output panel channel
   **Session Board** logs each decision.
@@ -154,7 +176,7 @@ Anthropic; it reads the local files and CLI output that Claude Code leaves on yo
 ## Steps
 
 The chat shows a session's latest text and replaces the lines it printed between tool calls.
-≡ on a row opens that session's story in an editor tab of its own, read from the session's
+Steps in a row's menu opens that session's story in an editor tab of its own, read from the session's
 transcript on disk. The tab opens in the editor group you are in; drag it to the side to read
 it next to the chat. A running session is followed live; untick **Follow** to stay where you
 are while it grows.
@@ -230,7 +252,7 @@ each resets, plus per-model weekly windows and extra usage when your plan has th
 Board asks the `claude` command line for these numbers the same way Claude Code's own usage
 screen does: a short, hook-free run that makes no model call, starts no MCP server, leaves
 no transcript, and uses the CLI's own login. The board reads no credentials and, apart from
-✎, sends nothing anywhere. Refreshed every 5 minutes while the view is visible (15 when hidden) and on ↻;
+Rename…, sends nothing anywhere. Refreshed every 5 minutes while the view is visible (15 when hidden) and on ↻;
 when a refresh fails the last numbers stay, with the failure noted underneath. Subscription
 plans only: with API-key billing Claude Code reports no limits.
 

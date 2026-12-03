@@ -65,7 +65,7 @@ per-run token the page embeds (`X-Board-Token`) and a matching Host/Origin; JSON
 `POST /api/end/<id>[?force=1][&archive=1]`, `POST /api/unarchive/<id>` (replies with `restoredTo`),
 `GET /api/search?q=&content=0|1`, `POST /api/usage/refresh`, `POST /api/seen/<id>`,
 `POST /api/title/suggest/<id>`, `POST /api/title/<id>?title=`, `POST /api/mute/<id>`, `POST /api/unmute/<id>`,
-`POST /api/locks` (JSON body `{ set, move, clear }`),
+`POST /api/locks` (JSON body `{ set, move, clear, within }`), `POST /api/groups` (JSON body, one op),
 `POST /api/order/show?show=auto|running|all`, `POST /api/archive/<id>` (an ended session).
 
 **The VS Code host.** `pwsh -File build.ps1` runs the tests, packages the `.vsix` and installs
@@ -117,6 +117,15 @@ installed.
   points `SB_CODE_USER_DIR` at a temp dir so none reads the real database.
 - `page.test.cjs`: `index.html` in headless Chrome over the DevTools protocol against an
   in-test HTTP server that plays scripted `/api` answers. Skipped when no Chromium is found.
+  Rows are driven with real input (`Input.dispatchMouseEvent` and `Input.dispatchKeyEvent`):
+  `page.act(sid, act)` points at the row so its ⋯ shows, presses it and presses the menu item,
+  and fails when either is hidden or disabled; `page.menu(sid)` reads what a menu offers.
+  The pages run with focus emulation on (a background tab gets no focus events otherwise),
+  aim only once a row has stopped gliding, and aim again when a poll moved the row away.
+  The last case compares the board at 300 px with `tests/golden/board-300.png` (at most
+  0.5 % of the pixels off by more than 16 levels), only under the Chrome major version the
+  picture was taken with; `SB_BLESS=1` takes a new picture, and a failed comparison leaves
+  `board-300.actual.png` beside it.
 - `manifest.test.cjs`: pins `publisher`, `name` and `displayName`; see "Conventions".
 - `release-notes.test.cjs`: the changelog has a section for the manifest version and the
   release-notes script prints it.
@@ -176,6 +185,16 @@ installed.
   window owns a session), an unreadable Claude Code archive, the show store with the file
   format older boards read, `archivePast()`.
 - `server-locks.test.cjs`: `server.cjs` as a child process answering the lock, show and archive routes; the retired order routes are 404.
+- `groups.test.cjs`: `groups.cjs` on a temp folder: every op and every refusal before the first
+  write, the effective group, a group file that does not parse (skipped, logged once, kept),
+  failed folder reads (last good result, nothing deleted), reconcile, a failure part way, and
+  two stores on one folder as two windows.
+- `groups-core.test.cjs`: `within` on real lock files (set refused outside its container, move
+  and clear only in it, a 0.13.0 record as a window lock), a move with a lock, the snapshot's
+  `groups`, `groupId` and `lockGroup`, and another window's store on the same data folder.
+- `groups-host.test.cjs`: the `groups` message (op fields only, `groupsResult` with the seq) and
+  `within` on the `locks` message.
+- `server-groups.test.cjs`: `POST /api/groups` and `within` on `POST /api/locks`.
 - `shim/transcript.cjs`: the transcript line constructors that `steps.test.cjs` and
   `steps-service.test.cjs` share.
 - `steps.test.cjs`: `steps.cjs` against JSONL written into a temp dir: the active path across a
@@ -406,18 +425,23 @@ real `claude` call; new page behaviour gets a scripted snapshot in the page suit
   session on each state update, so its working sessions share the newest time; among several
   working sessions the board's order can differ from it. (Read in the webview bundle of
   Claude Code 2.1.328; 2.1.332 still sorts its list by that time.)
-  A lock is `locks\<id>.json` = `{ slot, at }`, written tmp then rename.
-  `setLocks({ set, move, clear })` checks the whole request before the first write; `move`
-  changes a slot only where a lock exists, so a page with an old snapshot cannot bring back a
-  lock another window cleared. `reconcileLocks()` in `snapshot()` drops the lock of a session
+  A lock is `locks\<id>.json` = `{ slot, at, group }`, written tmp then rename; `group` names the
+  group the place counts in and is absent for a window section (records of 0.13.0 have none).
+  `setLocks({ set, move, clear, within })` checks the whole request before the first write;
+  `move` changes a slot only where a lock exists, so a page with an old snapshot cannot bring
+  back a lock another window cleared. `within` is the container of every entry (a group id, or
+  null for the window section): `set` is refused unless the session is in it at write time,
+  `move` and `clear` touch only a lock of it. Without `within` (calls inside core) there is no
+  such check. `checkLocks()` is the check alone, for the groups store. `reconcileLocks()` in `snapshot()` drops the lock of a session
   archived on the board or in Claude Code (when its archive was read: not before the first
   read and not while a read fails, since the ids are then those of an earlier read) and of one that
   is not running and has no transcript left (`transcriptGone()`, not the minute-old index).
   The page builds one placed list per section in `groupSessions()`: `placeRows()` puts the
   locked rows at their slots and the others around them, on the rows the switch shows, so a
-  card locked third is third on screen in running and in auto. A typed filter only hides
-  rows; archived rows that show in a section follow the placed rows, without a rail. The lock
-  button, a drop on the grip (HTML5 drag and drop on the grip only) and Alt+Up/Down end in
+  row locked third is third on screen in running and in auto. A typed filter only hides
+  rows; archived rows that show in a section follow the placed rows, without a grip. A lock
+  counts only in its own container (`slotOf()` compares `lockGroup` with the row's group).
+  Lock in place in the menu, a drop on the grip (HTML5 drag and drop on the grip only) and Alt+Up/Down end in
   `sendLocks()`: `set` for the card, `move` for the other locked cards of the section whose
   place changed, held in `state.pendingLocks` under a `seq` until a snapshot agrees or 10 s
   pass, sent as `locks` to the host (reply `locksResult { ok, seq }`) or as
@@ -446,6 +470,48 @@ real `claude` call; new page behaviour gets a scripted snapshot in the page suit
   agreeing snapshot only after its own reply came (`acked`): a snapshot from before the write
   can agree by chance, as after lock then unlock.
   `order\` and `sort.json` of 0.10.0 to 0.12.0 stay on disk and are never read.
+- **Groups**: `groups.cjs` keeps `groups\<id>.json` = `{ id, name, order, folded, at }` and
+  `members\<sessionId>.json` = `{ group, at }` (tmp then rename) and is their only writer; a
+  move that carries a lock, or clears the old one, goes through `setLocks()`. `setGroups()`
+  takes one op per request (`create` with an optional `assign`, `rename`, `fold`, `order`,
+  `delete`, `move` with an optional `lock`) and checks it whole before the first write: ids
+  are UUIDs, a name is 1 to 60 characters after trim without control or format characters, at
+  most 50 groups, a move or an assign only into a group whose file exists at write time.
+  Refusals carry `code: 'invalid'` (400), a check that could not be made `code: 'retry'` (503),
+  and a failure after a first write `partial: true` with what was written in the message;
+  nothing is rolled back, the page takes the next snapshot as the truth. `delete` removes the
+  group file only: member files and locks naming it stay, and readers treat a missing group
+  as none (cleaning them could unlink a membership another window just wrote). A session's
+  group is the one its member file names when that group file exists and was read. A group
+  file that does not parse is skipped, logged once on stderr and kept; a folder that cannot be
+  read keeps the last good result and reconcile deletes nothing on it. A member file goes only
+  with its session (not running, no transcript, so an archived session keeps its group) or by
+  a move out of the group. `snapshot()` adds `groups` (sorted, with `members`, the member
+  files naming each) and `groupId`, `lockGroup` on the running, ended and archived rows.
+  The page builds the groups first (`groupsShown()`: the snapshot's with this page's changes
+  on top; `groupOf()`), then the window sections from the rows in no group. Every gesture goes
+  through `sendGroups()`: overlays in `pendingGroups`, `pendingMembers` and `pendingLocks`
+  under one `seq`, shown at once, sent as `groups` (reply `groupsResult { ok, seq, message }`)
+  or `POST /api/groups` on the lock queue. `settleOverlays()` is the one lifecycle of the three:
+  ok marks the entries, a snapshot that agrees ends them; not ok drops them, says why under the
+  group's head and in the notice, asks for a snapshot, and brings a refused name back into its
+  field. The name field lives in `state.edit` and every key writes its text and selection
+  there, so a poll's render draws it back. Two windows that change one group at the same
+  moment settle on the last write; a 0.13.0 window ignores groups and shows grouped rows in
+  their window sections, and its `move` rewrites a group lock as a window lock: run one build
+  in every window.
+- **The row and its menu**: `rowHtml()` draws one line per session; `lightOf()` picks the
+  light (the shape and colour per state are CSS), `statusLine()` the words and since when for
+  the tooltip, the hidden span the row's `aria-describedby` points at, and the details. The
+  menu is one element outside the lists (`#menu`), so a render leaves it and its focused item
+  alone; `menuItems()` lists what a row offers, `groupMenuItems()` and `groupDrillItems()` the
+  rest, and `runMenuItem()` asks again before it runs one: an item that no longer applies does
+  nothing and says so. `runAction()` is the one switch of the row actions. The confirm of End
+  and Archive (`confirmLive()`) waits while its button has the focus (`held`) and is cancelled
+  by Escape, Tab or a press elsewhere. A pointer press holds the poll's render
+  (`state.pressing`, at most 2 s) until its click ran: a render between press and release
+  replaced the button under the pointer and the click was lost. ⋯ is transparent, not hidden,
+  until its row is pointed at or focused, so `restoreFocus()` can give it the focus back.
 - **Kept cards**: a session is a child of its window's extension host and ends with it, so
   under "running" a restart of VS Code or of its extensions used to empty the window's
   section. Each host lifetime has a name, `run` (a random id per activation; a pid cannot
