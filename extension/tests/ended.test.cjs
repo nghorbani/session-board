@@ -257,6 +257,27 @@ test('archivePast: the marker, then the transcript moves to the board archive; a
   assert.deepEqual([r.ok, r.moved], [true, false], 'again: nothing left to move, still fine');
 });
 
+test('ended and archived rows carry the group they are in; an archived session keeps its group', async () => {
+  clearHeartbeats();
+  heartbeat(W1, REPO);
+  const G = '0a0a0a0a-1111-4111-8111-111111111111';
+  core.setGroups({ op: 'create', id: G, name: 'Topic', order: 0, assign: A });
+  core.setGroups({ op: 'move', sessionId: F, group: G });
+  core.archiveSession(F);
+  core.setShowMode('all');
+  try {
+    const snap = await core.snapshot();
+    assert.equal(snap.ended.find((r) => r.sessionId === A).groupId, G);
+    assert.ok(snap.ended.filter((r) => r.sessionId !== A).every((r) => r.groupId === null && r.lockGroup === null));
+    assert.equal(snap.archivedEnded.find((r) => r.sessionId === F).groupId, G);
+    assert.deepEqual(snap.groups.map((g) => [g.id, g.members]), [[G, 2]]);
+  } finally {
+    core.setShowMode('auto');
+    core.setGroups({ op: 'delete', id: G });
+    fs.rmSync(core.MEMBERS_DIR, { recursive: true, force: true });
+  }
+});
+
 test.after(() => {
   try { fs.unlinkSync(linkRoot); } catch (_) { /* no junction */ }
   fs.rmSync(tmp, { recursive: true, force: true });

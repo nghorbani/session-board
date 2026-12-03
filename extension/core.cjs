@@ -19,6 +19,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
 const { createNotesStore, writeJsonAtomic } = require('./notes.cjs');
+const { createGroupsStore } = require('./groups.cjs');
 
 const PKG = require('./package.json');
 const EXTENSION_ID = PKG.publisher + '.' + PKG.name;
@@ -1411,6 +1412,14 @@ function pruneDead(dir, coll, liveIds, transcripts) {
  * A lock belongs to its session, not to a window. It goes when the session is archived: at once
  * on the board (archiveSession), with the next snapshot in Claude Code; and when the session is
  * not running and no transcript is left.
+ *
+ * A lock knows its container: the record is { slot, at, group }, `group` the id of the group the
+ * place counts in, absent for the window section (records written by 0.13.0 have none, and are
+ * window-section locks). A request may name `within`, the container all its entries belong to
+ * (a group id, or null for the window section): `set` is refused unless the session's group at
+ * write time is that container, and `move` and `clear` touch only a lock of that container, so
+ * a page with an old snapshot cannot move or remove a lock another window put elsewhere. Without
+ * `within` (calls from inside this file and the groups store's clear) there is no such check.
  */
 const LOCKS_DIR = path.join(DATA_DIR, 'locks');
 const LOCK_MAX_IDS = 500;
@@ -1418,6 +1427,27 @@ const LOCK_MAX_SLOT = 9999;
 
 function lockFile(sessionId) { return path.join(LOCKS_DIR, sessionId + '.json'); }
 function readLocks() { return readMarkers(LOCKS_DIR, 0); }
+
+/** The container of a lock record: a group id, or null for the window section. */
+function lockGroupOf(rec) { return rec && typeof rec.group === 'string' && UUID_RE.test(rec.group) ? rec.group.toLowerCase() : null; }
+
+/*
+ * Groups: the board's own groups of sessions across windows, kept by groups.cjs in
+ * DATA_DIR/groups/<id>.json and DATA_DIR/members/<sessionId>.json. It changes locks only through
+ * setLocks below. A file it cannot parse is reported once on stderr (the extension host's log).
+ */
+const groupsStore = createGroupsStore({
+  fs,
+  dataDir: DATA_DIR,
+  writeJsonAtomic,
+  setLocks: (req) => setLocks(req),
+  checkLocks: (req) => checkLocks(req),
+  transcriptGone: (id) => transcriptGone(id),
+  log: (line) => { try { process.stderr.write('[session-board] ' + line + '\n'); } catch (_) { /* no log to write to */ } },
+});
+const GROUPS_DIR = groupsStore.groupsDir;
+const MEMBERS_DIR = groupsStore.membersDir;
+function setGroups(req) { return groupsStore.setGroups(req); }
 
 /** The slot of a lock record as the page reads it: a whole number from 0, else null (not locked). */
 function slotOf(rec) { return rec && Number.isInteger(rec.slot) && rec.slot >= 0 ? rec.slot : null; }
@@ -1436,8 +1466,15 @@ function lockEntries(obj, what) {
   });
 }
 
-/** Lock, move and unlock in one request; nothing is written unless every entry is sound. */
-function setLocks(req) {
+function checkWithin(within) {
+  if (within === undefined) return undefined;
+  if (within === null) return null;
+  if (typeof within !== 'string' || !UUID_RE.test(within)) throw invalidLock('within must be a group id or null');
+  return within.toLowerCase();
+}
+
+/** The whole lock request checked and nothing written: the first step of setLocks, and what a move of the groups store asks before its first write. */
+function checkLocks(req) {
   if (!req || typeof req !== 'object' || Array.isArray(req)) throw invalidLock('locks must be an object with set, move or clear');
   const set = lockEntries(req.set, 'set');
   const move = lockEntries(req.move, 'move');
@@ -1449,13 +1486,43 @@ function setLocks(req) {
   if (!ids.length) throw invalidLock('nothing to lock, move or clear');
   if (ids.length > LOCK_MAX_IDS) throw invalidLock('too many ids (' + ids.length + ' over ' + LOCK_MAX_IDS + ')');
   if (new Set(ids).size !== ids.length) throw invalidLock('a session id is named twice');
+  return { set, move, clearIds, within: checkWithin(req.within) };
+}
+
+/** One lock record as it is on disk: null when there is none; a file that does not parse reads as a window-section lock. */
+function readLockRecord(id) {
+  let text;
+  try { text = fs.readFileSync(lockFile(id), 'utf8'); } catch (e) { if (e && e.code === 'ENOENT') return null; throw e; }
+  try { const rec = JSON.parse(text); return rec && typeof rec === 'object' ? rec : {}; } catch (_) { return {}; }
+}
+
+/** Lock, move and unlock in one request; nothing is written unless every entry is sound. */
+function setLocks(req) {
+  const { set, move, clearIds, within } = checkLocks(req);
+  if (within !== undefined) {
+    // read at write time: a lock planned on a change of group that failed must not land elsewhere
+    for (const [id] of set) {
+      if (groupsStore.effectiveGroupNow(id) !== within) throw invalidLock('the session is not in that ' + (within ? 'group' : 'window section') + ' any more');
+    }
+  }
   const at = Date.now();
-  const write = (id, slot) => writeJsonAtomic(fs, lockFile(id), { slot, at });   // temp file then rename (notes.cjs): no reader meets half a file
+  // temp file then rename (notes.cjs): no reader meets half a file
+  const write = (id, slot, group) => writeJsonAtomic(fs, lockFile(id), group ? { slot, at, group } : { slot, at });
+  // the existing lock of an id when it belongs to the request's container (any container without `within`)
+  const ownLock = (id) => {
+    const rec = readLockRecord(id);
+    if (!rec) return null;
+    return within === undefined || lockGroupOf(rec) === within ? rec : null;
+  };
   let moved = 0;
   let cleared = 0;
-  for (const [id, slot] of set) write(id, slot);
-  for (const [id, slot] of move) { if (fs.existsSync(lockFile(id))) { write(id, slot); moved += 1; } }
+  for (const [id, slot] of set) write(id, slot, within === undefined ? null : within);
+  for (const [id, slot] of move) {
+    const rec = ownLock(id);
+    if (rec) { write(id, slot, lockGroupOf(rec)); moved += 1; }
+  }
   for (const id of clearIds) {
+    if (within !== undefined && !ownLock(id)) continue;
     try { fs.unlinkSync(lockFile(id)); cleared += 1; } catch (e) { if (!e || e.code !== 'ENOENT') throw e; }
   }
   return { set: set.length, moved, cleared };
@@ -2482,7 +2549,7 @@ async function snapshot(opts) {
     rows = await fetchAgents();
   } catch (e) {
     if (!lastGood) {
-      return { at: Date.now(), stale: true, error: String(e.message || e), limits, platform: process.platform, sessions: [], usage: safeUsage() };
+      return { at: Date.now(), stale: true, error: String(e.message || e), limits, platform: process.platform, sessions: [], groups: [], usage: safeUsage() };
     }
     rows = lastGood.rows;
     stale = true;
@@ -2504,6 +2571,7 @@ async function snapshot(opts) {
   forgetStatuses(liveIds);
   pruneDead(MUTED_DIR, muted, liveIds, index);
   reconcileLocks(locks, liveIds, archived, claude, index);
+  const grouping = groupsStore.snapshotGroups(liveIds, index);
   const kept = readKept();
   const liveRuns = aliveRuns();
   reconcileKept(kept, rows, liveRuns, liveIds, archived, claude, index);
@@ -2574,6 +2642,8 @@ async function snapshot(opts) {
       unseenAt: isUnseen ? Number(u.at) : null,   // the finished answer's time, the same in every window
       muted: muted.has(r.sessionId),
       lockSlot: slotOf(locks.get(r.sessionId)),
+      lockGroup: lockGroupOf(locks.get(r.sessionId)),   // the container the slot counts in; the page counts it only there
+      groupId: grouping.groupOf(r.sessionId),
     };
   });
 
@@ -2581,10 +2651,16 @@ async function snapshot(opts) {
   // Until Claude Code's archive has been read once, every session it archived would look ended: list none.
   const listed = claude.known === false ? { ended: [], archived: [] }
     : listedSessions(liveIds, claude.ids, archived, { withArchived: showMode === 'all', includeProgrammatic, kept, liveRuns });
-  for (const row of listed.ended) row.lockSlot = slotOf(locks.get(row.sessionId));
+  for (const row of listed.ended) {
+    row.lockSlot = slotOf(locks.get(row.sessionId));
+    row.lockGroup = lockGroupOf(locks.get(row.sessionId));
+    row.groupId = grouping.groupOf(row.sessionId);
+  }
+  for (const row of listed.archived) row.groupId = grouping.groupOf(row.sessionId);   // an archived session keeps its group
   lastSnapshot = {
     at: now, stale, error, limits, platform: process.platform, sessions,
     ended: listed.ended, archivedEnded: listed.archived,
+    groups: grouping.groups,
     order: { show: showMode }, usage: safeUsage(), claudeArchiveError: claude.error,
   };
   return lastSnapshot;
@@ -3075,7 +3151,13 @@ module.exports = {
   LOCKS_DIR,
   readLocks,
   setLocks,
+  checkLocks,
+  lockGroupOf,
   reconcileLocks,
+  GROUPS_DIR,
+  MEMBERS_DIR,
+  setGroups,
+  groupsStore,
   KEPT_DIR,
   KEPT_GRACE_MS,
   readKept,

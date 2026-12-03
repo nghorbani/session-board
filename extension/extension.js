@@ -54,6 +54,8 @@ function safeLocalFileUri(resolved) {
   return uri;
 }
 
+// the fields of a groups message that core reads (groups.cjs setGroups); type and seq are the message's own
+const GROUP_FIELDS = ['op', 'id', 'name', 'order', 'folded', 'orders', 'assign', 'sessionId', 'group', 'lock'];
 const POLL_VISIBLE_MS = 5000;
 const POLL_HIDDEN_MS = 15000;
 const USAGE_VISIBLE_MS = 5 * 60 * 1000;
@@ -156,6 +158,7 @@ class BoardProvider {
         case 'mute': if (core.UUID_RE.test(sid)) return this.setMuted(sid, true); return;
         case 'unmute': if (core.UUID_RE.test(sid)) return this.setMuted(sid, false); return;
         case 'locks': return this.setLocks(m);
+        case 'groups': return this.setGroups(m);
         case 'showMode': return this.setShowMode(m.show);
         case 'archivePast': if (core.UUID_RE.test(sid)) return await this.archivePast(sid); return;
         case 'retitle': if (core.UUID_RE.test(sid)) return await this.retitle(sid); return;
@@ -974,7 +977,8 @@ class BoardProvider {
     let ok = true;
     let message = '';
     try {
-      const done = core.setLocks({ set: m.set, move: m.move, clear: m.clear });
+      // `within` (the container of the request's entries) only when the page named one: null is the window section
+      const done = core.setLocks(Object.assign({ set: m.set, move: m.move, clear: m.clear }, 'within' in m ? { within: m.within } : {}));
       this.log.info('locks: ' + done.set + ' set, ' + done.moved + ' moved, ' + done.cleared + ' cleared');
     } catch (e) {
       ok = false;
@@ -982,6 +986,25 @@ class BoardProvider {
       this.log.error('locks failed: ' + message);
     }
     this.post({ type: 'locksResult', ok, seq, message });
+    this.schedule(0);
+  }
+
+  /** One group gesture of the page (create, rename, fold, order, delete, move): handed to core whole, answered with the page's seq. */
+  setGroups(m) {
+    const seq = Number.isFinite(Number(m.seq)) && m.seq != null ? Number(m.seq) : null;
+    let ok = true;
+    let message = '';
+    try {
+      const req = {};
+      for (const k of GROUP_FIELDS) if (k in m) req[k] = m[k];
+      const done = core.setGroups(req);
+      this.log.info('groups: ' + done.op + (done.group !== undefined ? ' to ' + (done.group || 'no group') : '') + (done.locked ? ', locked' : ''));
+    } catch (e) {
+      ok = false;
+      message = String((e && e.message) || e);
+      this.log.error('groups ' + String(m.op) + ' failed: ' + message);
+    }
+    this.post({ type: 'groupsResult', ok, seq, message });
     this.schedule(0);
   }
 
