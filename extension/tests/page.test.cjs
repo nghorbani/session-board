@@ -1980,3 +1980,74 @@ test('page: at 300 and 400 px a grouped, locked, muted row of another window kee
     }
   }
 });
+
+// -- the picture of the board ------------------------------------------------------------------
+
+const GOLDEN_PNG = path.join(__dirname, 'golden', 'board-300.png');
+const GOLDEN_META = path.join(__dirname, 'golden', 'board-300.json');
+const GOLDEN_LEVELS = 16;          // a pixel differs when a channel is off by more than this
+const GOLDEN_SHARE = 0.005;        // and at most this share of the pixels may differ
+
+/*
+ * A fixed board drawn at 300 px with reduced motion (no pulse, no glide), taken as a PNG and
+ * compared with tests/golden/board-300.png inside the same headless page (two canvases, no
+ * dependency). SB_BLESS=1 takes a new picture on purpose. Text is drawn by the browser, so a
+ * picture is compared only under the Chrome major version it was taken with; under another the
+ * case is skipped and says why.
+ */
+test('page: the board at 300 px matches its picture (two groups, every light and mark, a waiting row, an error line); SB_BLESS=1 takes a new one', opts, async (t) => {
+  const version = (await cdp.send('Browser.getVersion')).product;
+  const major = (version.match(/\/(\d+)\./) || [])[1] || version;
+  const bless = process.env.SB_BLESS === '1';
+  let meta = null;
+  try { meta = JSON.parse(fs.readFileSync(GOLDEN_META, 'utf8')); } catch (_) { meta = null; }
+  if (!bless && !meta) assert.fail('no picture yet: run the page suite once with SB_BLESS=1');
+  if (!bless && meta.chromeMajor !== major) { t.skip('the picture was taken under Chrome ' + meta.chromeMajor + ', this is Chrome ' + major); return; }
+  const snap = snapshotOf([], { thisWindowId: 1, order: { show: 'auto' } });
+  const at = snap.at;
+  snap.groups = [grp(G1, 'Release 0.23', 0, { members: 2 }), grp(G2, 'Docs', 1)];
+  snap.sessions = [
+    row(A, 'Permission for the release script', 'waiting', Object.assign({ groupId: G1, statusUpdatedAt: at - 4 * 60000, activityAt: at - 4 * 60000 }, win(2, 'cuvis-next'))),
+    row(B, 'Builds the installer', 'busy', Object.assign({ pid: 200, groupId: G1, workingSince: at - 100000, activityAt: at - 100000, lockSlot: 1, lockGroup: G1 }, win(1, 'cuvis-ai'))),
+    row(C, 'Archive the old runs', 'idle', Object.assign({ pid: 300, activityAt: at - 3 * 60000 }, win(1, 'cuvis-ai'))),
+    row(D, 'Lentils notebook answered', 'idle', Object.assign({ pid: 400, unseen: true, unseenAt: at - 2 * 60000, activityAt: at - 2 * 60000, contextTokens: 95000, pct: 95 }, win(1, 'cuvis-ai'))),
+    row(E, 'Muted watcher', 'idle', Object.assign({ pid: 500, muted: true, activityAt: at - 30 * 60000 }, win(1, 'cuvis-ai'))),
+  ];
+  snap.ended = [
+    ended(F, 'Was open at the restart', Object.assign({ kept: true, activityAt: at - 6 * 60000 }, win(1, 'cuvis-ai'))),
+    ended(N, 'Long done', Object.assign({ activityAt: at - 90 * 60000 }, win(1, 'cuvis-ai'))),
+  ];
+  snap.usage = { state: 'ok', at, ageSeconds: 0, subscriptionType: 'max', windows: { five_hour: { label: '5h', usedPct: 42, resetsAt: null, expired: false } }, account: { loggedIn: true, email: 'dev@example.com' }, accountError: null };
+  fake.snapshot = snap;
+  const page = await openPage();
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 300, height: 900, deviceScaleFactor: 1, mobile: false }, page.sessionId);
+  await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] }, page.sessionId);
+  await page.until((x) => x.rows.length === 7, 'the board');
+  await page.pointer('#counts', 'move');
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 299, y: 899, button: 'none' }, page.sessionId);
+  await page.eval('endError(' + JSON.stringify(C) + ', "archive failed: EACCES"); if (document.activeElement) document.activeElement.blur(); true');
+  await sleep(400);
+  const height = await page.eval('document.documentElement.scrollHeight');
+  const shot = (await cdp.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { x: 0, y: 0, width: 300, height, scale: 1 } }, page.sessionId)).data;
+  if (bless) {
+    fs.mkdirSync(path.dirname(GOLDEN_PNG), { recursive: true });
+    fs.writeFileSync(GOLDEN_PNG, Buffer.from(shot, 'base64'));
+    fs.writeFileSync(GOLDEN_META, JSON.stringify({ chromeMajor: major, chrome: version, width: 300, height, takenAt: new Date().toISOString().slice(0, 10) }, null, 2) + '\n');
+    await page.close();
+    return;
+  }
+  const want = fs.readFileSync(GOLDEN_PNG).toString('base64');
+  const diff = await page.eval('(function (a, b) { var load = function (src) { return new Promise(function (ok, no) { var i = new Image(); i.onload = function () { ok(i); }; i.onerror = no; i.src = "data:image/png;base64," + src; }); };'
+    + ' return Promise.all([load(a), load(b)]).then(function (im) { if (im[0].width !== im[1].width || im[0].height !== im[1].height) return { size: [im[0].width, im[0].height, im[1].width, im[1].height] };'
+    + ' var px = function (i) { var c = document.createElement("canvas"); c.width = i.width; c.height = i.height; var g = c.getContext("2d"); g.drawImage(i, 0, 0); return g.getImageData(0, 0, i.width, i.height).data; };'
+    + ' var x = px(im[0]), y = px(im[1]), off = 0; for (var k = 0; k < x.length; k += 4) { if (Math.abs(x[k] - y[k]) > ' + GOLDEN_LEVELS + ' || Math.abs(x[k + 1] - y[k + 1]) > ' + GOLDEN_LEVELS + ' || Math.abs(x[k + 2] - y[k + 2]) > ' + GOLDEN_LEVELS + ') off++; }'
+    + ' return { off: off, total: x.length / 4 }; }); })(' + JSON.stringify(shot) + ', ' + JSON.stringify(want) + ')');
+  if (diff.size) {
+    fs.writeFileSync(GOLDEN_PNG.replace(/\.png$/, '.actual.png'), Buffer.from(shot, 'base64'));
+    assert.fail('the board is ' + diff.size[0] + 'x' + diff.size[1] + ' px, its picture ' + diff.size[2] + 'x' + diff.size[3] + ' (this one saved as board-300.actual.png; SB_BLESS=1 takes it as the new picture)');
+  }
+  const share = diff.off / diff.total;
+  if (share > GOLDEN_SHARE) fs.writeFileSync(GOLDEN_PNG.replace(/\.png$/, '.actual.png'), Buffer.from(shot, 'base64'));
+  assert.ok(share <= GOLDEN_SHARE, (share * 100).toFixed(2) + ' % of the pixels differ from the picture (this one saved as board-300.actual.png; SB_BLESS=1 takes it as the new picture)');
+  await page.close();
+});

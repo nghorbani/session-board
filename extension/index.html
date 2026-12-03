@@ -253,6 +253,7 @@
   .group-head { display: flex; align-items: center; gap: 4px; }
   .group-head .fold { flex: 1; min-width: 0; }
   .group-head .label { font-size: 13px; font-weight: 600; text-transform: none; letter-spacing: 0; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .gsec.waiting > .group-head .label, .gsec.unseen > .group-head .label { color: var(--text); }   /* the badge carries the state; the name stays in the text colour */
   .group-head .gmore, .group-head .gconfirm {
     flex: none; height: 22px; padding: 0 6px; border: none; border-radius: 4px; background: none; color: var(--text); opacity: 0;
   }
