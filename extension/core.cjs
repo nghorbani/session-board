@@ -712,12 +712,14 @@ function headFacts(file, size, mtime) {
 /**
  * The sessions of every window with a fresh board heartbeat that names its root, as Claude Code
  * lists them: { ended, archived }. `ended` holds the ones not running and not archived;
- * `archived` (only with opts.withArchived) the ones archived in Claude Code or on the board,
- * stowed transcripts included. Programmatic sessions are skipped unless opts.includeProgrammatic
+ * `archived` the ones archived in Claude Code or on the board, stowed transcripts included: all
+ * of them with opts.withArchived, the board's alone with opts.withBoardArchived (the board's
+ * Archived list, where its Unarchive works; Claude Code's own archive can be long and is undone there). Programmatic sessions are skipped unless opts.includeProgrammatic
  * (Claude Code shows them when claudeCode.claudeProcessWrapper is set).
  */
 function listedSessions(liveIds, claudeIds, boardIds, opts) {
   const withArchived = Boolean(opts && opts.withArchived);
+  const withBoardArchived = Boolean(opts && opts.withBoardArchived);
   const includeProgrammatic = Boolean(opts && opts.includeProgrammatic);
   const kept = (opts && opts.kept) || null;                  // readKept(): the sessions that ran in a window
   const liveRuns = kept ? ((opts && opts.liveRuns) || aliveRuns()) : null;
@@ -755,7 +757,7 @@ function listedSessions(liveIds, claudeIds, boardIds, opts) {
     const onBoard = boardIds.has(id) || stowed;
     const inClaude = claudeIds.has(id);
     const isArchived = onBoard || inClaude;
-    if (isArchived && !withArchived) continue;                 // decided before any read
+    if (isArchived && !withArchived && !(withBoardArchived && onBoard)) continue;   // decided before any read
     const head = headFacts(f.path, f.size, f.mtime);
     if (head.programmatic && !includeProgrammatic) continue;
     const facts = transcriptFacts(id, f.path);
@@ -2656,7 +2658,7 @@ async function snapshot(opts) {
   if (!stale) lastGood = { rows, at: now };
   // Until Claude Code's archive has been read once, every session it archived would look ended: list none.
   const listed = claude.known === false ? { ended: [], archived: [] }
-    : listedSessions(liveIds, claude.ids, archived, { withArchived: showMode === 'all', includeProgrammatic, kept, liveRuns });
+    : listedSessions(liveIds, claude.ids, archived, { withArchived: showMode === 'all', withBoardArchived: true, includeProgrammatic, kept, liveRuns });
   for (const row of listed.ended) {
     row.lockSlot = slotOf(locks.get(row.sessionId));
     row.lockGroup = lockGroupOf(locks.get(row.sessionId));

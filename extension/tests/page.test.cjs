@@ -1767,7 +1767,7 @@ test('page: a poll that lands between the press on ⋯ and its release does not 
   await page.close();
 });
 
-test('page: a hovered row shows Archive beside its id, over the end of the title, so nothing moves; a running row asks Archive? first (Enter archives), an ended row is archived at once; an archived row has none', opts, async () => {
+test('page: a hovered row shows Archive beside its id, over the end of the title, so nothing moves; a running row asks Archive? first (Enter archives), an ended row is archived at once; a row the board archived shows Unarchive in its place', opts, async () => {
   fake.calls.length = 0;
   fake.snapshot = snapshotOf([
     row(A, 'A running session with a title long enough to reach the buttons', 'idle', Object.assign({ activityAt: ago(1) }, win(1, 'alpha'))),
@@ -1779,7 +1779,7 @@ test('page: a hovered row shows Archive beside its id, over the end of the title
     + ' return { arch: a ? Number(getComputedStyle(a).opacity) : null, act: a ? a.getAttribute("data-act") : null, title: Math.round(t.width), sid: Math.round(d.left), sidShown: d.width > 0, over: a ? Math.round(a.getBoundingClientRect().right) <= Math.round(d.left) : null }; })()');
   const still = await look(A);
   assert.deepEqual([still.arch, still.act], [0, 'archive'], 'drawn, not shown, until the row is hovered');
-  assert.equal((await look(B)).arch, null, 'an archived row has no Archive button');
+  assert.equal((await look(B)).act, 'unarchive', 'an archived row offers Unarchive, never Archive');
   await page.pointer(rowSel(A) + ' .title', 'move');
   const hovered = await look(A);
   assert.deepEqual([hovered.arch, hovered.sidShown, hovered.over, hovered.title, hovered.sid], [1, true, true, still.title, still.sid], 'shown on hover, left of the id; the title and the id keep their place');
@@ -1828,6 +1828,31 @@ test('page: an ended row\'s title is drawn in the readable grey of the id and th
   const colours = await page.eval('(function () { var c = function (sel) { return getComputedStyle(document.querySelector(sel)).color; }; return { ended: c(' + JSON.stringify(rowSel(F) + ' .title') + '), id: c(' + JSON.stringify(rowSel(F) + ' .sid') + '), live: c(' + JSON.stringify(rowSel(A) + ' .title') + ') }; })()');
   assert.equal(colours.ended, colours.id, 'the same grey as the id: ' + JSON.stringify(colours));
   assert.notEqual(colours.ended, colours.live, 'dimmer than a live title');
+  await page.close();
+});
+
+test('page: every session archived on the board, running or ended, waits in the Archived list at the bottom; a hovered row there shows Unarchive, which sends the unarchive at once; a session archived only in Claude Code has no Unarchive', opts, async () => {
+  fake.calls.length = 0;
+  fake.snapshot = snapshotOf([
+    row(A, 'Archived while running', 'idle', { archived: true, archivedBy: 'board', activityAt: ago(2) }),
+    row(B, 'Archived in Claude Code', 'idle', { pid: 200, archived: true, archivedBy: 'claude-code', activityAt: ago(3) }),
+    row(C, 'Still here', 'idle', { pid: 300, activityAt: ago(1) }),
+  ], Object.assign({ ended: [], archivedEnded: [ended(F, 'Archived after it ended', { archived: true, archivedBy: 'board', activityAt: ago(9) })] }, auto));
+  const page = await openPage();
+  let s = await page.until((x) => x.rows.includes(C), 'the board');
+  assert.deepEqual([s.rows, s.toggleArchived], [[C], 'Show 3 archived'], 'the ended one counts too, and none of them sits in a window section');
+  await page.click('#toggleArchived');
+  s = await page.until((x) => x.archivedList.length === 3, 'the Archived list');
+  assert.deepEqual(s.archivedList.slice().sort(), [A, B, F].sort());
+  const button = (id) => page.eval('(function () { var b = document.querySelector(\'#l-archived .row[data-session="' + id + '"] .arch\'); return b ? b.getAttribute("data-act") : null; })()');
+  assert.deepEqual([await button(A), await button(F), await button(B)], ['unarchive', 'unarchive', null], 'Unarchive where the board can undo it');
+  await page.pointer('#l-archived ' + rowSel(F) + ' .title', 'move');
+  await page.pointer('#l-archived ' + rowSel(F) + ' .arch');
+  await page.until(() => fake.calls.some((c) => c.path === '/api/unarchive/' + F), 'the unarchive of the ended one');
+  await page.pointer('#l-archived ' + rowSel(A) + ' .title', 'move');
+  await page.pointer('#l-archived ' + rowSel(A) + ' .arch');
+  await page.until(() => fake.calls.some((c) => c.path === '/api/unarchive/' + A), 'the unarchive of the running one');
+  assert.equal(fake.calls.some((c) => c.path.startsWith('/api/end/')), false, 'nothing ended');
   await page.close();
 });
 

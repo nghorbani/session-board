@@ -276,6 +276,12 @@ real `claude` call; new page behaviour gets a scripted snapshot in the page suit
   respawns a killed process, so the board runs `claude stop <job id>` (the row's 8-character
   `id`) and waits for the pid to go; the conversation is kept and `claude --bg --resume
   <session id>` continues it under the same id.
+- **The Archived list**: `snapshot()` asks `listedSessions()` for `withBoardArchived` always, so
+  the ended sessions archived on the board (a marker or a stowed transcript) travel in every show
+  mode; Claude Code's own archived ones still only with "all" (`withArchived`). The page puts
+  every archived row it does not show in a list (running put away, ended board-archived) into the
+  Archived list at the bottom, and a board-archived row shows Unarchive (`data-act="unarchive"`,
+  the same `requestUnarchive()` as the menu) in the place of Archive.
 - **The session you are in**: `activeSessionId()` takes the active tab when it is Claude Code's
   (else the last one while it is open), matches its label to the title of one session of this
   window (`thisWindowId`), and `postActive()` sends `activeSession` after every snapshot and on

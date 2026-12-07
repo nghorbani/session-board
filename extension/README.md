@@ -170,9 +170,14 @@ Anthropic; it reads the local files and CLI output that Claude Code leaves on yo
   session's title (Claude Code has no command to close one by id), so when two tabs carry the
   same title both stay open. It also moves the transcript from `~/.claude/projects` to
   `%LOCALAPPDATA%\SessionBoard\transcripts`, so Claude Code's session list drops it at its
-  next refresh. If it runs again later (a resume), it comes back on its own only when it is
-  waiting for you; "Show N archived" lists the others (with "all" they sit in their window
-  section), and Unarchive or a click on the row brings one back, transcript first. While a transcript is stowed, `claude --resume <id>` and
+  next refresh. **Every session archived on the board, running or ended, waits in the Archived
+  list at the bottom** ("Show N archived"), newest first, the way Claude Code keeps its archived
+  sessions; with "all" they sit in their window section instead. Pointing at one there shows
+  Unarchive (it is in the menu too): the transcript comes back, Claude Code lists the session
+  again, and the row returns to its window or group. A click on the row brings it back the same
+  way and opens it. If an archived session runs again (a resume), it comes back on its own only
+  when it is waiting for you. The board cannot put a session into Claude Code's own archived
+  list: Claude Code keeps that list in its own storage and offers no command for it. While a transcript is stowed, `claude --resume <id>` and
   Claude Code's own picker do not find the session. A session archived in Claude Code's
   sidebar is put away here too, its status saying "archived in Claude Code"; unarchive it there.
   That flag is read from VS Code's default profile; other profiles, portable installs and

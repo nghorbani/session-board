@@ -371,6 +371,7 @@ var ORDER_PENDING_MS = 10000;   // a lock change or a switch holds its result un
 var LOCK_REPLY_MS = 30000;      // the browser page gives a lock request this long for its answer; then the request has failed
 var GRIP = '<svg width="10" height="16" viewBox="0 0 10 16" aria-hidden="true"><circle cx="3" cy="3" r="1.25" fill="currentColor"/><circle cx="7" cy="3" r="1.25" fill="currentColor"/><circle cx="3" cy="8" r="1.25" fill="currentColor"/><circle cx="7" cy="8" r="1.25" fill="currentColor"/><circle cx="3" cy="13" r="1.25" fill="currentColor"/><circle cx="7" cy="13" r="1.25" fill="currentColor"/></svg>';
 var ARCHIVE_ICON = '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.8" y="2.6" width="12.4" height="3.2" rx=".8" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2.9 5.8v6.6a1 1 0 0 0 1 1h8.2a1 1 0 0 0 1-1V5.8M6.3 8.6h3.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>';
+var UNARCHIVE_ICON = '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.8" y="2.6" width="12.4" height="3.2" rx=".8" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2.9 5.8v6.6a1 1 0 0 0 1 1h8.2a1 1 0 0 0 1-1V5.8M8 12V8.2M6.2 9.9 8 8.1l1.8 1.8" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 var LOCK_ON = '<svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.2 7.2V5.1a2.8 2.8 0 0 1 5.6 0v2.1" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><rect x="3.4" y="7.2" width="9.2" height="6.4" rx="1.3" fill="currentColor"/></svg>';
 
 var state = {
@@ -787,12 +788,15 @@ function rowHtml(s, limits, opts) {
       : '<button class="confirm" data-act="end" title="press again to end this session and everything it started; Escape keeps it">End?</button>';
   } else {
     var note = flashing ? fl.text : pe && pe.kind === 'pending' ? (pe.archive ? 'archiving…' : 'ending…') : state.retitling[sid] ? 'naming…' : '';
-    // Archive on the row itself, under the menu's own conditions: a running row (it asks first) or an ended one in a list, never an archived one
-    var archAct = s.archived || (pe && pe.kind === 'pending') || (state.pendingArchive[sid] && state.pendingArchive[sid] > Date.now()) ? null
+    // Archive on the row itself, under the menu's own conditions: a running row (it asks first) or an ended one in a list;
+    // an archived row shows Unarchive instead when the board archived it (one archived in Claude Code is undone there)
+    var archAct = (pe && pe.kind === 'pending') || (state.pendingArchive[sid] && state.pendingArchive[sid] > Date.now()) ? null
+      : s.archived ? (boardArchived(s) ? 'unarchive' : null)
       : isLive && !opts.past ? 'archive' : opts.ended ? 'archivepast' : null;
-    if (archAct) arch = '<button class="arch" data-act="' + archAct + '" tabindex="-1" aria-label="Archive" title="' + (archAct === 'archive'
+    if (archAct) arch = '<button class="arch" data-act="' + archAct + '" tabindex="-1" aria-label="' + (archAct === 'unarchive' ? 'Unarchive' : 'Archive') + '" title="' + (archAct === 'archive'
       ? 'archive: end this session, keep it off the board and close its Claude Code tab (asks first)'
-      : 'archive: off the board, and its Claude Code tab closes') + '">' + ARCHIVE_ICON + '</button>';
+      : archAct === 'archivepast' ? 'archive: off the board, and its Claude Code tab closes'
+      : 'unarchive: its transcript comes back, so Claude Code lists it again, and it returns to its place on the board') + '">' + (archAct === 'unarchive' ? UNARCHIVE_ICON : ARCHIVE_ICON) + '</button>';
     var age = note ? '<span class="age note' + (flashing ? '' : ' busy') + '">' + esc(note) + '</span>' : '<span class="age">' + esc(fmtAge(rowMinutes(s))) + '</span>';
     var short = shortName(s);
     tail = '<button class="sid' + (short ? ' named' : '') + '" data-act="copyval" data-key="sid" data-copy="' + esc(short || sid) + '" title="'
@@ -1124,10 +1128,10 @@ function endedRows() {
   return currentShow() === 'running' ? rows.filter(function (s) { return s.kept === true; }) : rows;
 }
 
-/** The archived sessions that are not running: only with "all". */
+/** The archived sessions that are not running: with "all" every one, else the board's (the Archived list, where Unarchive works). */
 function archivedEndedRows() {
-  if (currentShow() !== 'all') return [];
-  return (state.data && state.data.archivedEnded) || [];
+  var rows = (state.data && state.data.archivedEnded) || [];
+  return currentShow() === 'all' ? rows : rows.filter(boardArchived);
 }
 
 /*
@@ -2139,7 +2143,11 @@ function groupSessions(rows, thisWindowId, ended, archivedEnded) {
   groups.forEach(function (g) { byKey['g' + g.id] = { key: 'g' + g.id, label: g.name, group: g, thisWindow: false, list: [], shown: [], archived: [] }; });
   var bucket = function (s) { var gid = groupOf(s); return gid ? byKey['g' + gid] : section(s); };   // a row in a group shows there, not in its window
   (ended || []).forEach(function (s) { bucket(s).list.push(s); });
-  (archivedEnded || []).forEach(function (s) { if (matchesFilter(s)) bucket(s).archived.push(s); });
+  (archivedEnded || []).forEach(function (s) {
+    if (!matchesFilter(s)) return;
+    if (showAll || filter) bucket(s).archived.push(s);      // shown in its list, after the placed rows
+    else archived.push(s);                                   // else in the Archived list at the bottom, like a running one put away
+  });
   rows.forEach(function (s) {
     var pe = state.pendingEnd[s.sessionId];
     if (pe && pe.kind === 'ended') return;
@@ -2380,7 +2388,7 @@ function render() {
   var archived = g.archived;
   var archivedHtml = '';
   if (archived.length) {
-    if (state.showArchived) archivedHtml += archived.map(function (s) { return rowHtml(s, limits, { list: 'arc' }); }).join('');
+    if (state.showArchived) archivedHtml += archived.map(function (s) { return rowHtml(s, limits, s.live === false || s.status === 'ended' ? { past: true, ended: true, list: 'arc' } : { list: 'arc' }); }).join('');
     archivedHtml += '<div class="empty"><button id="toggleArchived" data-act="archived">' + (state.showArchived ? 'Hide' : 'Show') + ' ' + archived.length + ' archived</button></div>';
   }
   document.getElementById('g-archived').style.display = archived.length ? '' : 'none';

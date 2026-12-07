@@ -175,6 +175,16 @@ test('withArchived: Claude-archived, board-archived and stowed sessions come apa
   assert.equal(both.archivedBy, 'both');
 });
 
+test('withBoardArchived: the sessions archived on the board, stowed ones too, come without "all"; one archived only in Claude Code does not', () => {
+  clearHeartbeats();
+  heartbeat(W1, REPO);
+  const { ended, archived } = list({ withBoardArchived: true });
+  assert.deepEqual(ids(ended), [A, B, H], 'the ended rows do not change');
+  assert.ok(ids(archived).includes(F) && ids(archived).includes(S), JSON.stringify(ids(archived)));
+  assert.equal(ids(archived).includes(E), false, 'archived only in Claude Code: with "all" alone');
+  assert.ok(archived.every((r) => r.archivedBy === 'board' || r.archivedBy === 'both'), JSON.stringify(archived.map((r) => r.archivedBy)));
+});
+
 test('two windows: each lists its own folder; a worktree session shows in the worktree\'s window only; one root in two windows goes to the lower id', () => {
   clearHeartbeats();
   heartbeat(W1, REPO);
@@ -196,14 +206,16 @@ test('a root reached through a junction lists the folders of both paths', { skip
   assert.deepEqual(ids(list().ended), [L1, L2]);
 });
 
-test('the snapshot carries ended rows, archived rows only with "all", and the show mode; the store keeps auto, running or all board-wide in the file format older boards read', async () => {
+test('the snapshot carries ended rows, the board-archived ones always and the ones archived in Claude Code only with "all", and the show mode; the store keeps auto, running or all board-wide in the file format older boards read', async () => {
   clearHeartbeats();
   heartbeat(W1, REPO);
   fs.rmSync(core.SHOW_FILE, { force: true });
   assert.equal(core.readShowMode(), 'auto', 'default');
   let snap = await core.snapshot();
   assert.ok(Array.isArray(snap.ended) && snap.ended.length >= 4, JSON.stringify(snap.ended && snap.ended.length));
-  assert.deepEqual([snap.order.show, snap.archivedEnded], ['auto', []]);
+  assert.equal(snap.order.show, 'auto');
+  const boardOnly = (rows) => rows.every((r) => r.archivedBy === 'board' || r.archivedBy === 'both');
+  assert.ok(boardOnly(snap.archivedEnded) && !ids(snap.archivedEnded).includes(E), 'without "all": the sessions archived on the board, for the Archived list');
   assert.ok(snap.ended.every((r) => typeof r.activityAt === 'number' && r.workingSince === null && r.lockSlot === null && !('ageMinutes' in r)), 'an ended row carries the time it is ordered by, no working time, no lock');
   assert.deepEqual(snap.ended.map((r) => r.activityAt), snap.ended.map((r) => r.activityAt).sort((a, b) => b - a), 'newest first');
   assert.ok(!ids(snap.ended).includes(P1), 'programmatic sessions stay out of the snapshot by default');
@@ -218,7 +230,8 @@ test('the snapshot carries ended rows, archived rows only with "all", and the sh
   core.setShowMode('running');
   assert.equal(core.readShowMode(), 'running');
   snap = await core.snapshot();
-  assert.deepEqual([snap.order.show, snap.archivedEnded], ['running', []], 'ended rows still travel; the page hides them');
+  assert.equal(snap.order.show, 'running');
+  assert.ok(boardOnly(snap.archivedEnded) && ids(snap.archivedEnded).includes(F), 'ended rows still travel, the board-archived ones too; the page shows what the switch asks for');
   assert.throws(() => core.setShowMode('some'), /unknown show mode/);
   fs.writeFileSync(core.SHOW_FILE, JSON.stringify({ show: 'all', at: 1 }));
   assert.equal(core.readShowMode(), 'auto', '0.11.2 wrote no version: its "all" is auto');
