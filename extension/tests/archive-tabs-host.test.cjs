@@ -17,7 +17,9 @@ const B = '22222222-3333-4444-8555-666666666666';
 const claudeTab = (label) => ({ label, input: new vscode.TabInputWebview('mainThreadWebview-claudeVSCodePanel') });
 const textTab = (label) => ({ label, input: new vscode.TabInputText({ fsPath: 'C:\\x\\' + label }) });
 const tabsOpen = (...tabs) => { vscode.__tabGroups.push({ tabs }); return tabs; };
-const lastWith = (title, ended) => ({ sessions: [{ sessionId: A, pid: 100, title, name: 'spike', status: 'idle', cwd: 'C:\\x', window: null, archived: false }], ended: ended || [], limits: {}, usage: null });
+const W1 = { id: 1, label: 'here' };
+const W2 = { id: 2, label: 'there' };
+const lastWith = (title, ended, win) => ({ thisWindowId: 1, sessions: [{ sessionId: A, pid: 100, title, name: 'spike', status: 'idle', cwd: 'C:\\x', window: win || W1, archived: false }], ended: ended || [], limits: {}, usage: null });
 const logged = (re) => vscode.__log.some(([, m]) => re.test(m));
 const quiet = { windowIdForExthost: () => 1, refreshUsageIfStale: () => null };
 
@@ -60,7 +62,7 @@ test('a title over 200 code points matches the label Claude Code cuts from it, c
 });
 
 test('archiving an ended session closes its tab too', async () => {
-  const { provider, posted } = boot({ archivePast: async () => ({ ok: true }) }, { last: lastWith('Spike', [{ sessionId: B, title: 'Old run', status: 'ended' }]) });
+  const { provider, posted } = boot({ archivePast: async () => ({ ok: true }) }, { last: lastWith('Spike', [{ sessionId: B, title: 'Old run', status: 'ended', window: W1 }]) });
   const [old] = tabsOpen(claudeTab('Old run'), claudeTab('Spike'));
   await provider.archivePast(B);
   assert.deepEqual(vscode.__closedTabs, [old]);
@@ -78,8 +80,8 @@ test('a tab close that fails is logged; the archive still reports success', asyn
 
 test('the poll: a session archived on the board since the previous poll loses its tab in this window; nothing on this window\'s first poll, nothing for one archived before it', async () => {
   let archived = new Set([B]);
-  let rows = [{ sessionId: A, pid: 100, title: 'Spike', status: 'idle', window: null, archived: false }];
-  const snap = () => ({ sessions: JSON.parse(JSON.stringify(rows)), ended: [{ sessionId: B, title: 'Old run', status: 'ended' }], order: { show: 'auto' }, limits: {}, usage: null });
+  let rows = [{ sessionId: A, pid: 100, title: 'Spike', status: 'idle', window: W1, archived: false }];
+  const snap = () => ({ sessions: JSON.parse(JSON.stringify(rows)), ended: [{ sessionId: B, title: 'Old run', status: 'ended', window: W1 }], order: { show: 'auto' }, limits: {}, usage: null });
   const { provider } = boot(Object.assign({ snapshot: async () => snap(), readArchivedStrict: () => (archived ? new Set(archived) : null) }, quiet), { noSnapshot: true });
   provider.stopped = false;
   provider.schedule = () => {};
@@ -87,7 +89,7 @@ test('the poll: a session archived on the board since the previous poll loses it
   await provider.refresh();
   assert.deepEqual(vscode.__closedTabs, [], 'the first poll only takes note');
   archived = new Set([A, B]);
-  rows = [];                                   // archived and ended in another window: gone from this poll's rows
+  rows = [];                                   // archived and ended from another window or the browser page: gone from this poll's rows
   await provider.refresh();
   assert.deepEqual(vscode.__closedTabs, [spike], 'its title comes from the poll before');
   await provider.refresh();
@@ -97,7 +99,7 @@ test('the poll: a session archived on the board since the previous poll loses it
 
 test('the poll: a failed read of the archive folder is no knowledge; the next good read closes only what was archived since the last good one', async () => {
   let archived = new Set([B]);
-  const snap = () => ({ sessions: [{ sessionId: A, pid: 100, title: 'Spike', status: 'idle', window: null, archived: false }], ended: [{ sessionId: B, title: 'Old run', status: 'ended' }], order: { show: 'auto' }, limits: {}, usage: null });
+  const snap = () => ({ sessions: [{ sessionId: A, pid: 100, title: 'Spike', status: 'idle', window: W1, archived: false }], ended: [{ sessionId: B, title: 'Old run', status: 'ended', window: W1 }], order: { show: 'auto' }, limits: {}, usage: null });
   const { provider } = boot(Object.assign({ snapshot: async () => snap(), readArchivedStrict: () => (archived ? new Set(archived) : null) }, quiet), { noSnapshot: true });
   provider.stopped = false;
   provider.schedule = () => {};
@@ -109,4 +111,25 @@ test('the poll: a failed read of the archive folder is no knowledge; the next go
   await provider.refresh();
   assert.deepEqual(vscode.__closedTabs, [spike], 'B was archived before the failed read: its tab stays');
   assert.ok(vscode.__tabGroups[0].tabs.includes(old));
+});
+
+test('a session of another window archived from this one closes no tab here, even a tab with its title: that window closes its own', async () => {
+  const { provider, posted } = boot({ endSession: async () => ({ ok: true, code: 'ended', archived: true }) }, { last: lastWith('Spike', [], W2) });
+  tabsOpen(claudeTab('Spike'));
+  await provider.endSession(A, false, true);
+  assert.equal(posted.filter((m) => m.type === 'endResult').pop().ok, true);
+  assert.deepEqual(vscode.__closedTabs, [], 'the tab here belongs to another session with the same title');
+});
+
+test('the poll: a session of another window, newly archived, closes no tab in this window', async () => {
+  let archived = new Set();
+  const snap = () => ({ sessions: [{ sessionId: A, pid: 100, title: 'Spike', status: 'idle', window: W2, archived: false }], ended: [], order: { show: 'auto' }, limits: {}, usage: null });
+  const { provider } = boot(Object.assign({ snapshot: async () => snap(), readArchivedStrict: () => new Set(archived) }, quiet), { noSnapshot: true });
+  provider.stopped = false;
+  provider.schedule = () => {};
+  tabsOpen(claudeTab('Spike'));
+  await provider.refresh();
+  archived = new Set([A]);
+  await provider.refresh();
+  assert.deepEqual(vscode.__closedTabs, [], 'window 2 closes its own tab');
 });

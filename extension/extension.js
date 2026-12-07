@@ -61,8 +61,6 @@ const POLL_HIDDEN_MS = 15000;
 const USAGE_VISIBLE_MS = 5 * 60 * 1000;
 const USAGE_HIDDEN_MS = 15 * 60 * 1000;
 
-/** A file name for an export, from a session title: without the characters a file name
-    cannot hold on Windows, of a length a path can take, never empty. */
 /*
  * Claude Code's session tabs: webview panels whose viewType names claudeVSCodePanel, labelled with
  * the session's title cut to 200 code points (a second tab with the same title is padded with
@@ -82,6 +80,8 @@ function rowIn(snap, sessionId) {
   return null;
 }
 
+/** A file name for an export, from a session title: without the characters a file name
+    cannot hold on Windows, of a length a path can take, never empty. */
 function exportFileName(name) {
   const clean = String(name || '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').replace(/^[ .]+|[ .]+$/g, '').slice(0, 80).trim();
   return clean || 'steps';
@@ -175,11 +175,15 @@ class BoardProvider {
     if (isClaudeTab(tab)) this.activeTitle = String(tab.label).trimEnd();
     else if (this.activeTitle && !open.includes(this.activeTitle)) this.activeTitle = null;
     if (!this.activeTitle || open.filter((l) => l === this.activeTitle).length !== 1) return null;
-    const here = this.last.thisWindowId;
-    const mine = (r) => Boolean(r.window) && (here != null ? r.window.id === here : r.window.exthostPid === process.pid);
     const rows = [...(this.last.sessions || []), ...(this.last.ended || [])]
-      .filter((r) => mine(r) && r.title && claudeTabTitle(r.title) === this.activeTitle);
+      .filter((r) => this.isMine(r) && r.title && claudeTabTitle(r.title) === this.activeTitle);
     return rows.length === 1 ? rows[0].sessionId : null;
+  }
+
+  /** Whether a row is a session of this window: only this window can hold its Claude Code tab. */
+  isMine(row) {
+    const here = this.last && this.last.thisWindowId;
+    return Boolean(row && row.window) && (here != null ? row.window.id === here : Number(row.window.exthostPid) === process.pid);
   }
 
   /** Tell the page when the session you are in changes; a page starts with none, and one that asks for a snapshot is told again. */
@@ -966,6 +970,8 @@ class BoardProvider {
   /**
    * Close the session's Claude Code tab in this window: the one Claude Code tab whose label is the
    * session's title. None, or more than one (two sessions with one title), and the tabs stay.
+   * Callers pass only a session of this window (isMine): a tab here with the title of another
+   * window's session is a different session.
    */
   async closeClaudeTab(sessionId, title) {
     const groups = vscode.window.tabGroups;
@@ -1002,7 +1008,7 @@ class BoardProvider {
     for (const id of ids) {
       if (before.has(id)) continue;
       const row = rowIn(prev, id) || rowIn(snap, id);
-      if (row && row.title) this.closeClaudeTab(id, row.title).catch(() => { /* logged inside */ });
+      if (row && row.title && this.isMine(row)) this.closeClaudeTab(id, row.title).catch(() => { /* logged inside */ });
     }
   }
 
@@ -1030,7 +1036,7 @@ class BoardProvider {
       + (moveError ? '; move failed: ' + moveError : '')
       + (result.keptError ? '; card record not removed: ' + result.keptError : ''));   // its window drops it after a minute; closed before that, the card shows once more
     this.post({ type: 'endResult', sessionId, ok: result.ok, code: result.code, message: result.message || '', archived: Boolean(result.archived), archiveError: result.archiveError || null, moved: Boolean(result.moved), moveError });
-    if (result.ok && result.archived && row) await this.closeClaudeTab(sessionId, row.title);   // ended first, so Claude Code has nothing running to ask about
+    if (result.ok && result.archived && this.isMine(row)) await this.closeClaudeTab(sessionId, row.title);   // ended first, so Claude Code has nothing running to ask about; another window closes its own
     if (result.ok && result.archiveError) vscode.window.showWarningMessage('Ended, not archived: ' + label + ' (' + result.archiveError + ')');
     else if (result.ok && moveError) vscode.window.showWarningMessage('Archived on the board; transcript not moved: ' + moveError);
     else if (result.ok) vscode.window.setStatusBarMessage((result.archived ? 'Archived: ' : 'Ended: ') + label, 3000);
@@ -1130,7 +1136,7 @@ class BoardProvider {
     else this.log.info('archive ' + sessionId + ' (ended)' + (r.moveError ? ': transcript not moved: ' + r.moveError : ''));
     if (r.ok && r.moveError) vscode.window.showWarningMessage('Archived on the board; transcript not moved: ' + r.moveError);
     this.post({ type: 'archivePastResult', sessionId, ok: Boolean(r.ok), message: r.ok ? '' : r.message });
-    if (r.ok && row) await this.closeClaudeTab(sessionId, row.title);
+    if (r.ok && this.isMine(row)) await this.closeClaudeTab(sessionId, row.title);
     this.schedule(0);
   }
 

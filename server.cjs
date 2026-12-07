@@ -22,7 +22,7 @@ const INDEX_HTML = path.join(__dirname, 'extension', 'index.html');
 const STEPS_HTML = path.join(__dirname, 'extension', 'steps.html');
 const TOKEN = crypto.randomBytes(16).toString('hex');
 const HOST = '127.0.0.1:' + PORT;
-const STEPS_BODY_LIMIT = 64 * 1024;   // /api/steps and /api/locks are the two routes in this file that parse a body
+const STEPS_BODY_LIMIT = 64 * 1024;   // /api/steps, /api/locks and /api/groups are the routes in this file that parse a body
 const LOCKS_BODY_LIMIT = 64 * 1024;   // 500 ids with their slots are about 25 KB
 const GROUPS_BODY_LIMIT = 64 * 1024;  // a move carries a lock with up to 500 moved ids
 
@@ -255,7 +255,7 @@ async function handle(req, res) {
     if (body.tooLarge) return sendJson(res, 413, { ok: false, error: 'body too large' });
     let msg;
     try { msg = JSON.parse(body.text); } catch (_) { return sendJson(res, 400, { ok: false, error: 'invalid JSON' }); }
-    if (!msg || typeof msg !== 'object') return sendJson(res, 400, { ok: false, error: 'invalid JSON' });
+    if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return sendJson(res, 400, { ok: false, error: 'invalid JSON' });
     // `within` (the container of the entries) only when the page named one: null is the window section
     const lockReq = Object.assign({ set: msg.set, move: msg.move, clear: msg.clear }, 'within' in msg ? { within: msg.within } : {});
     try { return sendJson(res, 200, Object.assign({ ok: true }, core.setLocks(lockReq))); }

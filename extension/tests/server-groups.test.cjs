@@ -122,3 +122,34 @@ test('POST /api/locks passes within on: a lock for a group the session is not in
   r = await call('POST', '/api/locks', true, { clear: [B], within: 'x' });
   assert.equal(r.status, 400);
 });
+
+test('POST /api/groups: a folder that cannot be read is 503 and writes nothing; a change that lands part way is 500 and says what was written; POST /api/locks refuses an array body', async () => {
+  const G2 = '0b0b0b0b-2222-4222-8222-222222222222';
+  const G3 = '0c0c0c0c-3333-4333-8333-333333333333';
+  const groupsDir = path.join(dataDir, 'groups');
+  const membersDir = path.join(dataDir, 'members');
+  fs.mkdirSync(groupsDir, { recursive: true });
+  fs.mkdirSync(membersDir, { recursive: true });
+  fs.renameSync(groupsDir, groupsDir + '.away');
+  fs.writeFileSync(groupsDir, 'a file where the folder should be');
+  try {
+    const r = await call('POST', '/api/groups', true, { op: 'create', id: G2, name: 'Blocked', order: 1 });
+    assert.deepEqual([r.status, /cannot be read right now/.test(r.body.error)], [503, true], JSON.stringify(r));
+  } finally {
+    fs.unlinkSync(groupsDir);
+    fs.renameSync(groupsDir + '.away', groupsDir);
+  }
+  assert.equal(fs.existsSync(file('groups', G2)), false, 'nothing written');
+  fs.renameSync(membersDir, membersDir + '.away');
+  fs.writeFileSync(membersDir, 'a file where the folder should be');
+  try {
+    const r = await call('POST', '/api/groups', true, { op: 'create', id: G3, name: 'Half', order: 2, assign: A });
+    assert.deepEqual([r.status, /the group was made, but the session was not put in it/.test(r.body.error)], [500, true], JSON.stringify(r));
+    assert.equal(fs.existsSync(file('groups', G3)), true, 'the group file was written before the failure');
+  } finally {
+    fs.unlinkSync(membersDir);
+    fs.renameSync(membersDir + '.away', membersDir);
+  }
+  const r = await call('POST', '/api/locks', true, '[1]');
+  assert.deepEqual([r.status, r.body.error], [400, 'invalid JSON']);
+});

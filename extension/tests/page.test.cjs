@@ -1466,7 +1466,7 @@ test('page: placeRows puts every row once whatever the order it gets them in: al
   await page.close();
 });
 
-test('page: the keyboard keeps its place across a render: a focused ⋯ keeps the focus through the polls, the menu it opens keeps the focus on its item while polls land, Enter locks and Shift+F10 opens it again to unlock; a focused row keeps the focus; of the copy buttons the same one gets it back', opts, async () => {
+test('page: the keyboard keeps its place across a render: Tab from a row reaches its id, then its ⋯ (Archive on the row stays out of the Tab order); a focused ⋯ keeps the focus through the polls, the menu it opens keeps the focus on its item while polls land, Enter locks and Shift+F10 opens it again to unlock; a focused row keeps the focus; of the copy buttons the same one gets it back', opts, async () => {
   fake.calls.length = 0;
   fake.snapshot = snapshotOf(boardRows({ [A]: { name: 'agent-a', transcriptPath: 'C:\\x\\a.jsonl' } }), auto);
   const page = await openPage();
@@ -1817,6 +1817,17 @@ test('page (webview): the row of the session you are in is highlighted, as in Cl
   assert.notEqual(bg(B, moved), bg(B, before), 'over the tint of a waiting row too');
   await page.host({ type: 'activeSession', sessionId: null });
   await lookUntil((v) => v.every((x) => !x.includes('=active')), 'none');
+  await page.close();
+});
+
+test('page: an ended row\'s title is drawn in the readable grey of the id and the time, dimmer than a live title', opts, async () => {
+  fake.calls.length = 0;
+  fake.snapshot = snapshotOf([row(A, 'Running along', 'idle')], Object.assign({ ended: [ended(F, 'Ended a while ago', { activityAt: ago(9) })] }, auto));
+  const page = await openPage();
+  await page.until((x) => x.rows.length === 2, 'the rows');
+  const colours = await page.eval('(function () { var c = function (sel) { return getComputedStyle(document.querySelector(sel)).color; }; return { ended: c(' + JSON.stringify(rowSel(F) + ' .title') + '), id: c(' + JSON.stringify(rowSel(F) + ' .sid') + '), live: c(' + JSON.stringify(rowSel(A) + ' .title') + ') }; })()');
+  assert.equal(colours.ended, colours.id, 'the same grey as the id: ' + JSON.stringify(colours));
+  assert.notEqual(colours.ended, colours.live, 'dimmer than a live title');
   await page.close();
 });
 

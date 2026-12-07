@@ -204,7 +204,7 @@
 
   .row .title { flex: 1 1 auto; min-width: 100px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .row .title.untitled { color: var(--dim); font-style: italic; }
-  .row.past .title { color: var(--faint); }
+  .row.past .title { color: var(--dim); }   /* dimmer than a live title, still readable (--faint is under 4.5:1) */
   .row.archived .title, .row.archived .light { opacity: .6; }   /* id, time and the focus ring keep their contrast */
   .row.muted .title { opacity: .6; }                            /* silent and uncounted, still in its place */
   .row.ending .title { opacity: .55; }
@@ -257,7 +257,7 @@
   .row .rowerr { color: var(--crit); font-size: 11px; padding: 0 0 4px 15px; overflow-wrap: anywhere; }
   .details { color: var(--dim); font-size: 11px; padding: 2px 0 6px 15px; line-height: 1.6; cursor: default; }
   .details div { overflow-wrap: anywhere; }
-  .details .k { display: inline-block; min-width: 58px; color: var(--faint); margin-right: 4px; }
+  .details .k { display: inline-block; min-width: 58px; color: var(--dim); margin-right: 4px; }
   .details .copyval { background: none; border: none; padding: 0; margin: 0; color: inherit; font: inherit; cursor: copy; text-align: left; overflow-wrap: anywhere; }
   .details .copyval:hover { color: var(--text); text-decoration: underline; }
   .snips { color: var(--dim); font-size: 11.5px; padding: 0 0 4px 15px; }
@@ -719,14 +719,6 @@ function copyText(sid, text) {
   } else window.prompt('Copy:', text);
 }
 
-/*
- * One line per session:
- *   [grip on hover][light] title ............ [ctx%] [lock] [mute] 8de2ac3e  3m
- * The light's shape and colour carry the state; its label and the row's tooltip say it in words
- * and since when. The id copies on click. The time gives way to ⋯ on hover and on focus; the menu
- * (⋯, a right-click, Shift+F10) holds the actions. A confirm for End or Archive takes the place
- * of the id and the time.
- */
 /**
  * The short name Claude Code gives a running session (its folder and two hex, the name other
  * sessions address it by), or null: an ended session has none, a session without one carries
@@ -743,6 +735,15 @@ function nameHtml(n) {
   return m ? '<span class="np">' + esc(m[1]) + '</span><span class="ns">' + esc(m[2]) + '</span>' : '<span class="np">' + esc(n) + '</span>';
 }
 
+/*
+ * One line per session:
+ *   [grip on hover][light] title ............ [ctx%] [lock] [mute] cuvis-ai-8f  3m
+ * The light's shape and colour carry the state; its label and the row's tooltip say it in words
+ * and since when. The short name (else the first 8 characters of the id) copies on click. On
+ * hover and on focus the time gives way to ⋯ and Archive shows left of the marks; the menu (⋯, a
+ * right-click, Shift+F10) holds the actions. A confirm for End or Archive takes the place of the
+ * name and the time.
+ */
 function rowHtml(s, limits, opts) {
   opts = opts || {};
   var sid = s.sessionId;
@@ -1785,13 +1786,10 @@ function groupsShown() {
   groupsMemo = Object.keys(byId).map(function (k) { return byId[k]; }).sort(function (a, b) {
     return (a.order - b.order) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   });
+  groupsMemo.byId = byId;                                  // the same objects, by id: every row asks for its group on every render
   return groupsMemo;
 }
-function groupById(id) {
-  var gs = groupsShown();
-  for (var i = 0; i < gs.length; i++) if (gs[i].id === id) return gs[i];
-  return null;
-}
+function groupById(id) { return groupsShown().byId[id] || null; }
 /** The group a row stands in: a change on this page wins over the snapshot; a group that is not there is none. */
 function groupOf(s) {
   var p = state.pendingMembers[s.sessionId];
@@ -1800,15 +1798,7 @@ function groupOf(s) {
 }
 function hasGroups() { return Boolean(state.data && Array.isArray(state.data.groups)); }
 
-function newId() {
-  if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
-  var b = new Uint8Array(16);
-  crypto.getRandomValues(b);
-  b[6] = (b[6] & 15) | 64;
-  b[8] = (b[8] & 63) | 128;
-  var h = Array.prototype.map.call(b, function (x) { return (x < 16 ? '0' : '') + x.toString(16); }).join('');
-  return h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20);
-}
+function newId() { return crypto.randomUUID(); }   // the webview and the page on 127.0.0.1 are both secure contexts
 
 /** What the store refuses in a name, said before anything is sent; null when the name is fine. */
 function nameProblem(name) {
