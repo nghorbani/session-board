@@ -155,7 +155,40 @@ class BoardProvider {
   }
 
   push() {
-    if (this.last) this.post({ type: 'snapshot', data: this.last });
+    if (!this.last) return;
+    this.post({ type: 'snapshot', data: this.last });
+    this.postActive();
+  }
+
+  /**
+   * The session of the Claude Code tab you are in, for the page to highlight as Claude Code's
+   * own list does: the active tab when it is Claude Code's, else the Claude Code tab you were
+   * last in while it stays open. Matched by title among this window's sessions; none when two
+   * sessions or two tabs share it.
+   */
+  activeSessionId() {
+    const groups = vscode.window.tabGroups;
+    if (!groups || !this.last) return null;
+    const open = [];
+    for (const g of groups.all || []) for (const t of g.tabs) if (isClaudeTab(t)) open.push(String(t.label).trimEnd());
+    const tab = groups.activeTabGroup && groups.activeTabGroup.activeTab;
+    if (isClaudeTab(tab)) this.activeTitle = String(tab.label).trimEnd();
+    else if (this.activeTitle && !open.includes(this.activeTitle)) this.activeTitle = null;
+    if (!this.activeTitle || open.filter((l) => l === this.activeTitle).length !== 1) return null;
+    const here = this.last.thisWindowId;
+    const mine = (r) => Boolean(r.window) && (here != null ? r.window.id === here : r.window.exthostPid === process.pid);
+    const rows = [...(this.last.sessions || []), ...(this.last.ended || [])]
+      .filter((r) => mine(r) && r.title && claudeTabTitle(r.title) === this.activeTitle);
+    return rows.length === 1 ? rows[0].sessionId : null;
+  }
+
+  /** Tell the page when the session you are in changes; a page starts with none, and one that asks for a snapshot is told again. */
+  postActive() {
+    let sessionId = null;
+    try { sessionId = this.activeSessionId(); } catch (e) { this.log.warn('active tab: ' + String((e && e.message) || e)); }
+    if (sessionId === (this.postedActive || null)) return;
+    this.postedActive = sessionId;
+    this.post({ type: 'activeSession', sessionId });
   }
 
   async onMessage(m) {
@@ -164,7 +197,7 @@ class BoardProvider {
     try {
       // Every handler is awaited so a rejection lands in the catch below instead of escaping.
       switch (m.type) {
-        case 'refresh': return await this.refresh();
+        case 'refresh': this.postedActive = null; return await this.refresh();   // a page that asks has just loaded: it knows no active session
         case 'open': if (core.UUID_RE.test(sid)) return await this.openSession(sid); return;
         case 'copy': if (core.UUID_RE.test(sid)) return await this.copyResume(sid); return;   // a click that cannot open the session
         case 'copyText': return await this.copyText(m.text);
@@ -1270,6 +1303,8 @@ function activate(context) {
     vscode.commands.registerCommand('sessionBoard.refreshUsage', () => provider.refreshUsage()),
     vscode.window.registerUriHandler({ handleUri: (uri) => provider.handleUri(uri) }),
     vscode.window.onDidChangeWindowState(() => provider.beat()),   // the other boards learn about a focus change within a poll
+    vscode.window.tabGroups.onDidChangeTabs(() => provider.postActive()),        // the row of the session you are in follows your tab
+    vscode.window.tabGroups.onDidChangeTabGroups(() => provider.postActive()),
     { dispose: () => provider.stop() },
   );
   log.info('activated in extension host ' + process.pid + ' as ' + ((context.extension && context.extension.id) || core.EXTENSION_ID));

@@ -1797,6 +1797,29 @@ test('page: a hovered row shows Archive beside its id, over the end of the title
   await page.close();
 });
 
+test('page (webview): the row of the session you are in is highlighted, as in Claude Code\'s list, and follows the host\'s activeSession; none when the host names none', opts, async () => {
+  const page = await openWebviewPage(snapshotOf([
+    row(A, 'Spike', 'idle', Object.assign({ activityAt: ago(1) }, win(1, 'alpha'))),
+    row(B, 'Other', 'waiting', Object.assign({ pid: 200, activityAt: ago(2) }, win(1, 'alpha'))),
+  ], { thisWindowId: 1 }));
+  await page.until((x) => x.rows.length === 2, 'the rows');
+  const look = () => page.eval('Array.prototype.map.call(document.querySelectorAll("#sections .row[data-session]"), function (r) { return r.getAttribute("data-session") + "=" + (r.classList.contains("active") ? "active" : "") + "/" + (r.getAttribute("aria-current") || "") + "/" + getComputedStyle(r).backgroundColor; })');
+  const lookUntil = async (pred, what) => { const t0 = Date.now(); let v = null; while (Date.now() - t0 < 5000) { v = await look(); if (pred(v)) return v; await sleep(50); } throw new Error('timed out waiting for ' + what + ': ' + JSON.stringify(v)); };
+  const before = await look();
+  assert.ok(before.every((x) => /=\/\//.test(x)), 'none before the host names one: ' + before);
+  await page.host({ type: 'activeSession', sessionId: A });
+  const lit = await lookUntil((v) => v.some((x) => x.startsWith(A + '=active/true/')), 'A highlighted');
+  const bg = (id, list) => list.find((x) => x.startsWith(id)).split('/').pop();
+  assert.notEqual(bg(A, lit), bg(A, before), 'a background of its own');
+  await page.host({ type: 'activeSession', sessionId: B });
+  const moved = await lookUntil((v) => v.some((x) => x.startsWith(B + '=active/true/')), 'B highlighted');
+  assert.equal(moved.find((x) => x.startsWith(A)).includes('active'), false, 'one row at a time');
+  assert.notEqual(bg(B, moved), bg(B, before), 'over the tint of a waiting row too');
+  await page.host({ type: 'activeSession', sessionId: null });
+  await lookUntil((v) => v.every((x) => !x.includes('=active')), 'none');
+  await page.close();
+});
+
 // -- groups ------------------------------------------------------------------------------------
 
 const G1 = '0a0a0a0a-1111-4111-8111-111111111111';

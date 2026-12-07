@@ -64,6 +64,9 @@ const api = {
   __tabGroups: [],      // what window.tabGroups.all returns: [{ tabs: [{ label, input }] }]
   __closedTabs: [],     // every tab window.tabGroups.close(tab) was given, in order
   __tabCloseError: null, // a message: window.tabGroups.close rejects with it
+  __activeTabGroup: null, // what window.tabGroups.activeTabGroup returns (default: the first group); a group's activeTab is the test's to set
+  __tabListeners: [],    // onDidChangeTabs and onDidChangeTabGroups listeners
+  __fireTabs() { for (const fn of api.__tabListeners) fn({}); },
   __reset() {
     api.__providers.length = 0;
     api.__status.length = 0;
@@ -95,6 +98,8 @@ const api = {
     api.__tabGroups.length = 0;
     api.__closedTabs.length = 0;
     api.__tabCloseError = null;
+    api.__activeTabGroup = null;
+    api.__tabListeners.length = 0;
   },
   window: {
     state: { focused: true },
@@ -124,6 +129,9 @@ const api = {
     showSaveDialog: async (opts) => { api.__saveDialogs.push(opts); return api.__saveTarget; },
     tabGroups: {
       get all() { return api.__tabGroups; },
+      get activeTabGroup() { return api.__activeTabGroup || api.__tabGroups[0] || null; },
+      onDidChangeTabs: (fn) => { api.__tabListeners.push(fn); return disposable(); },
+      onDidChangeTabGroups: (fn) => { api.__tabListeners.push(fn); return disposable(); },
       close: async (tab) => {
         if (api.__tabCloseError) throw new Error(api.__tabCloseError);
         api.__closedTabs.push(tab);

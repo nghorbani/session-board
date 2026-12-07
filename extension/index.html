@@ -9,6 +9,7 @@
     --bg: #14161a;
     --panel: #1c1f25;
     --panel-2: #23272e;
+    --sel: #2f3540;
     --line: #2e333c;
     --text: #e6e9ef;
     --dim: #8b93a1;
@@ -30,6 +31,7 @@
     --bg: var(--vscode-sideBar-background, #14161a);
     --panel: var(--vscode-editorWidget-background, #1c1f25);
     --panel-2: var(--vscode-list-hoverBackground, #23272e);
+    --sel: var(--vscode-list-inactiveSelectionBackground, #37373d);
     --line: var(--vscode-widget-border, #2e333c);
     --text: var(--vscode-foreground, #e6e9ef);
     --dim: var(--vscode-descriptionForeground, #8b93a1);
@@ -173,6 +175,7 @@
   .row:hover, .row.menu-open { --row-tint: var(--panel-2); background: var(--row-tint); }
   .row.waiting { --row-tint: color-mix(in srgb, var(--wait) 14%, transparent); background: var(--row-tint); }
   .row.waiting:hover, .row.waiting.menu-open { --row-tint: color-mix(in srgb, var(--wait) 22%, transparent); background: var(--row-tint); }
+  .row.active, .row.active:hover, .row.active.menu-open { --row-tint: var(--sel); background: var(--row-tint); }   /* the session of the Claude Code tab you are in */
   .row:focus-visible { outline: 1px solid var(--focus); outline-offset: -1px; }
   .row button:focus-visible, #menu .mi:focus-visible { outline: 1px solid var(--focus); outline-offset: -1px; }
   .row .handle {
@@ -384,6 +387,7 @@ var state = {
   pendingArchive: Object.create(null),      // sessionId -> until: an ended row archived with ⤓ leaves at once
   searchTimer: null,                        // the pause before typing runs the title search over every session
   drag: null,                               // { sid, key, over } while a handle is dragged; renders wait for dragend
+  activeSid: null,                          // the session of the Claude Code tab you are in (the host says; the browser page never knows)
   pressing: 0,                              // when a pointer went down and is not up yet: renders wait, so the press still lands on what it pressed
   renderDue: false,
   filter: '',                               // typed text, re-applied on every render
@@ -760,6 +764,8 @@ function rowHtml(s, limits, opts) {
   var list = opts.list || 'sec';
   var menuOpen = Boolean(state.menu && state.menu.sid === sid && state.menu.list === LIST_IDS[list]);
   if (menuOpen) cls += ' menu-open';
+  var current = list === 'sec' && state.activeSid === sid;   // the session of the Claude Code tab you are in
+  if (current) cls += ' active';
 
   var line = statusLine(s, light, muted);
   if (pe && pe.kind === 'error') line += ' · ' + (pe.message || 'failed');
@@ -802,7 +808,7 @@ function rowHtml(s, limits, opts) {
     + ' data-archived="' + (s.archived ? '1' : '0') + '" data-board-archived="' + (boardArchived(s) ? '1' : '0') + '"'
     + ' data-haswindow="' + (s.window ? '1' : '0') + '" data-muted="' + (isMuted(s) ? '1' : '0') + '" data-path="' + esc(s.path || s.transcriptPath || '') + '" data-cwd="' + esc(s.cwd || '') + '"'
     + (board ? ' data-group="' + esc(opts.group || sectionKey(s)) + '" tabindex="0"' : opts.past ? '' : ' tabindex="0"')
-    + ' aria-describedby="' + esc(stId) + '" title="' + esc(tip) + '">'
+    + (current ? ' aria-current="true"' : '') + ' aria-describedby="' + esc(stId) + '" title="' + esc(tip) + '">'
     + '<div class="line">'
     + (board ? '<span class="handle" draggable="true" title="drag to move this row; it is locked where you drop it. Onto the head of a group: into that group (Alt+Up or Alt+Down moves it with the keyboard)" aria-hidden="true">' + GRIP + '</span>' : '')
     + '<span class="light ' + light + '" role="img" aria-label="' + esc(statusWords(s, light)) + '" title="' + esc(line) + '"></span>'
@@ -2639,6 +2645,7 @@ if (vsapi) {
     else if (m.type === 'archivePastResult') onArchivePastResult(m);
     else if (m.type === 'locksResult') onLocksResult(m);
     else if (m.type === 'groupsResult') onGroupsResult(m);
+    else if (m.type === 'activeSession') { var act = typeof m.sessionId === 'string' ? m.sessionId : null; if (act !== state.activeSid) { state.activeSid = act; render(); } }
     else if (m.type === 'searchResult') onSearchResult(m.data);
     else if (m.type === 'openResult') {
       if (m.restoredTo) applyRestore(m.sessionId, m.restoredTo);

@@ -276,6 +276,11 @@ real `claude` call; new page behaviour gets a scripted snapshot in the page suit
   respawns a killed process, so the board runs `claude stop <job id>` (the row's 8-character
   `id`) and waits for the pid to go; the conversation is kept and `claude --bg --resume
   <session id>` continues it under the same id.
+- **The session you are in**: `activeSessionId()` takes the active tab when it is Claude Code's
+  (else the last one while it is open), matches its label to the title of one session of this
+  window (`thisWindowId`), and `postActive()` sends `activeSession` after every snapshot and on
+  `tabGroups.onDidChangeTabs` / `onDidChangeTabGroups`; the page marks that row `active` with
+  `aria-current`. Tests: `active-tab-host.test.cjs` and a webview page case.
 - **Archive closes the tab**: Claude Code 2.1.337 has no command to close a session tab; its tabs
   are webview panels whose `viewType` names `claudeVSCodePanel`, labelled with the session title
   cut to 200 code points (a second tab with the same title is padded with spaces). After an

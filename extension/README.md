@@ -83,7 +83,10 @@ Anthropic; it reads the local files and CLI output that Claude Code leaves on yo
   (red). The short name is the one Claude Code gives a running session and other sessions
   address it by: its folder and two hex characters, such as `cuvis-ai-8f`. A long name is cut
   in its folder part, never in its last characters. An ended session, or one without a name,
-  shows the first 8 characters of its id instead. **A click on the name copies the name, a
+  shows the first 8 characters of its id instead. **The session you are in is highlighted**:
+  the row of the Claude Code tab in front (or the one you were last in, while its tab is open)
+  gets the list's selection colour, as in Claude Code's own list. Claude Code labels its tabs
+  with the session title, so two sessions of a window with one title highlight neither. **A click on the name copies the name, a
   click on the id the full id.** Details in the menu folds out the status,
   the full id, the agent name (the one other Claude sessions use for it, such as
   `cuvis-ai-6c`), when the session started, its process, its window, its context and its
