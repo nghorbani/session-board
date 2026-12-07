@@ -22,8 +22,9 @@ const INDEX_HTML = path.join(__dirname, 'extension', 'index.html');
 const STEPS_HTML = path.join(__dirname, 'extension', 'steps.html');
 const TOKEN = crypto.randomBytes(16).toString('hex');
 const HOST = '127.0.0.1:' + PORT;
-const STEPS_BODY_LIMIT = 64 * 1024;   // /api/steps and /api/locks are the two routes in this file that parse a body
+const STEPS_BODY_LIMIT = 64 * 1024;   // /api/steps, /api/locks and /api/groups are the routes in this file that parse a body
 const LOCKS_BODY_LIMIT = 64 * 1024;   // 500 ids with their slots are about 25 KB
+const GROUPS_BODY_LIMIT = 64 * 1024;  // a move carries a lock with up to 500 moved ids
 
 // Pushes (follow, indexing progress) have no open socket to ride on in the browser front end,
 // so each session keeps a small bounded queue the page drains by polling; a push past the cap
@@ -94,6 +95,13 @@ const escapeAttr = core.escapeAttr;
 function sendJson(res, code, obj) {
   res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
   res.end(JSON.stringify(obj));
+}
+
+/** The status of a refused lock or group request: 400 for what core refuses, 503 for a check to try again, else 500. */
+function statusOf(e) {
+  if (e && e.code === 'invalid' && !e.partial) return 400;
+  if (e && e.code === 'retry') return 503;
+  return 500;
 }
 
 function authorized(req) {
@@ -247,9 +255,24 @@ async function handle(req, res) {
     if (body.tooLarge) return sendJson(res, 413, { ok: false, error: 'body too large' });
     let msg;
     try { msg = JSON.parse(body.text); } catch (_) { return sendJson(res, 400, { ok: false, error: 'invalid JSON' }); }
-    if (!msg || typeof msg !== 'object') return sendJson(res, 400, { ok: false, error: 'invalid JSON' });
-    try { return sendJson(res, 200, Object.assign({ ok: true }, core.setLocks({ set: msg.set, move: msg.move, clear: msg.clear }))); }
-    catch (e) { return sendJson(res, e && e.code === 'invalid' ? 400 : 500, { ok: false, error: String((e && e.message) || e) }); }
+    if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return sendJson(res, 400, { ok: false, error: 'invalid JSON' });
+    // `within` (the container of the entries) only when the page named one: null is the window section
+    const lockReq = Object.assign({ set: msg.set, move: msg.move, clear: msg.clear }, 'within' in msg ? { within: msg.within } : {});
+    try { return sendJson(res, 200, Object.assign({ ok: true }, core.setLocks(lockReq))); }
+    catch (e) { return sendJson(res, statusOf(e), { ok: false, error: String((e && e.message) || e) }); }
+  }
+
+  if (route === '/api/groups' && req.method === 'POST') {
+    // A group gesture on the page: one op per request as a JSON body (groups.cjs setGroups). What
+    // core refuses is a 400; a check it could not make right now (a folder that does not answer)
+    // is a 503, nothing written; a failure part way is a 500 whose error says what was written.
+    const body = await readBoundedBody(req, GROUPS_BODY_LIMIT);
+    if (body.tooLarge) return sendJson(res, 413, { ok: false, error: 'body too large' });
+    let msg;
+    try { msg = JSON.parse(body.text); } catch (_) { return sendJson(res, 400, { ok: false, error: 'invalid JSON' }); }
+    if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return sendJson(res, 400, { ok: false, error: 'invalid JSON' });
+    try { return sendJson(res, 200, Object.assign({ ok: true }, core.setGroups(msg))); }
+    catch (e) { return sendJson(res, statusOf(e), { ok: false, error: String((e && e.message) || e) }); }
   }
 
   if (route === '/api/order/show' && req.method === 'POST') {

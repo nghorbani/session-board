@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.14.0
+
+- Every session is one line now. The actions that sat on the card (Steps, Details, Rename, Lock, Mute, Archive, End) are under ⋯ at the end of the row, which shows when you point at the row, and under a right-click on it; Shift+F10 opens the same menu on a focused row
+- A light at the start of the row shows the state by colour and by shape: an amber diamond needs you, a green dot in a ring answered and not opened, a blue dot working, a small grey dot idle, a grey ring kept after a restart, no light ended. Pointing at the row or at its light says the state in words and since when. In a light theme the lights take darker shades
+- The row shows the short name Claude Code gives a running session, such as cuvis-ai-8f (its folder and two hex characters), and a click copies it; a long name is cut in its folder part. An ended session, or one without a name, shows the first 8 characters of its id, and a click copies the full id. The time sits at the end of the row and gives way to ⋯ when you point at it
+- The context bar is gone: a number shows on the row when the context is past the save line or at the compact line, and Details shows the full count. The chips, the agent name and the window name moved into the row's tooltip and Details
+- Groups: + group in the header makes one, and Move to group in a row's menu puts a session in it, from any window. Dragging works too: a row dropped on a group's head joins the group, and one dropped between a group's rows joins it and is locked at that place. A grouped row dragged back onto its own window section leaves its group, locked where it lands between rows or unlocked on the section's head; a window whose sessions are all in groups shows a place to drop them while one is dragged. A drop on another window's section is refused. Groups come first, above the window sections, which list the sessions in no group. A group's menu renames it, moves it up or down and deletes it; its sessions then go back to their windows. Groups are shared by every window and survive restarts, and an archived session keeps its group
+- A lock counts in the list it was made in: a group or a window section. A lock made by 0.13.0 is a window lock. Run 0.14.0 in every window: a 0.13.0 window shows grouped sessions in their windows and can turn a group lock into a window lock
+- The row of the session whose Claude Code tab you are in is highlighted, as in Claude Code's own list; with a file in front, the session you were last in stays highlighted while its tab is open. The tab is matched by its title among the sessions of this window, so two sessions with one title highlight neither
+- Archive also shows on the row itself when you point at it or focus it, beside the id. A running session still asks Archive? first; an ended one is archived at once
+- Every session archived on the board, running or ended, waits in the Archived list at the bottom ("Show N archived"), newest first; before, an ended one showed again only with the "all" switch or a search. Pointing at one there shows Unarchive, which brings the transcript back, so Claude Code lists the session again, and returns the row to its place. The board cannot write Claude Code's own archived list (it lives in Claude Code's storage, with no command to reach it)
+- Archive closes the session's Claude Code tab: at once in this window, and in another window running this board at its next poll. The tab is the Claude Code tab with the session's title; when two tabs carry that title, both stay open
+- End and Archive still ask once more: End? takes the place of the id and the time, waits while it has the focus, and Escape, Tab or a click elsewhere keeps the session
+- A click is no longer lost when the board redraws between the press and the release
+- Browser front end: `POST /api/groups` takes one change as a JSON body, and `POST /api/locks` takes `within`
+
 ## 0.13.0
 
 - The rows come in the order of Claude Code's own session list: sessions that are working sit on top, every other session follows by the time of its last message, yours or Claude's. Running and ended sessions are one list per window; the ended ones no longer sit below the running ones
