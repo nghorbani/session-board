@@ -294,7 +294,9 @@ real `claude` call; new page behaviour gets a scripted snapshot in the page suit
   cut title, through `vscode.window.tabGroups.close()` (this window only). Every window's poll
   compares `readArchivedStrict()` with the set of its previous poll and closes the tab of each
   newly archived session by the title from the snapshot before; its first poll and a failed
-  read only keep note.
+  read only keep note. `mayCloseTabOf()` decides which window may close: a running session's
+  tab only in its own window (its process's); an ended session's in any window that holds it,
+  unless another session of that window carries the same title.
 - **Archive**: ⤓ is `endSession(id, { archive: true })`. `applyArchive()` records the id
   when the outcome is `ended`, `gone` or `unknown` (all "not running") as one marker file
   `%LOCALAPPDATA%\SessionBoard\archived\<id>.json` (no shared list, so windows and the

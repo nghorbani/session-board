@@ -2145,8 +2145,8 @@ function groupSessions(rows, thisWindowId, ended, archivedEnded) {
   (ended || []).forEach(function (s) { bucket(s).list.push(s); });
   (archivedEnded || []).forEach(function (s) {
     if (!matchesFilter(s)) return;
-    if (showAll || filter) bucket(s).archived.push(s);      // shown in its list, after the placed rows
-    else archived.push(s);                                   // else in the Archived list at the bottom, like a running one put away
+    if (showAll || filter || !putAway(s)) bucket(s).archived.push(s);   // shown in its list, after the placed rows
+    else archived.push(s);                                              // else in the Archived list at the bottom, like a running one put away
   });
   rows.forEach(function (s) {
     var pe = state.pendingEnd[s.sessionId];

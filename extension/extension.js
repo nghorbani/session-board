@@ -180,10 +180,25 @@ class BoardProvider {
     return rows.length === 1 ? rows[0].sessionId : null;
   }
 
-  /** Whether a row is a session of this window: only this window can hold its Claude Code tab. */
+  /** Whether a row is a session of this window (a running one: by its process; an ended one: by the window that owns its folder). */
   isMine(row) {
     const here = this.last && this.last.thisWindowId;
     return Boolean(row && row.window) && (here != null ? row.window.id === here : Number(row.window.exthostPid) === process.pid);
+  }
+
+  /**
+   * Whether this window may close the Claude Code tab of an archived session's row. A running
+   * session's tab is only in its own window. An ended one's can be open in any window (its row
+   * names the window that owns its folder, not the one holding its tab), so it is closed here
+   * unless another session of this window carries the same title: that tab may be the other one's.
+   */
+  mayCloseTabOf(row, snap) {
+    if (!row || !row.title) return false;
+    if (row.status !== 'ended' && row.live !== false) return this.isMine(row);
+    const want = claudeTabTitle(row.title);
+    const s = snap || this.last || {};
+    return ![...(s.sessions || []), ...(s.ended || [])]
+      .some((r) => r.sessionId !== row.sessionId && r.title && this.isMine(r) && claudeTabTitle(r.title) === want);
   }
 
   /** Tell the page when the session you are in changes; a page starts with none, and one that asks for a snapshot is told again. */
@@ -970,8 +985,8 @@ class BoardProvider {
   /**
    * Close the session's Claude Code tab in this window: the one Claude Code tab whose label is the
    * session's title. None, or more than one (two sessions with one title), and the tabs stay.
-   * Callers pass only a session of this window (isMine): a tab here with the title of another
-   * window's session is a different session.
+   * Callers ask mayCloseTabOf first: a tab here with the title of another window's running
+   * session is a different session.
    */
   async closeClaudeTab(sessionId, title) {
     const groups = vscode.window.tabGroups;
@@ -1008,7 +1023,7 @@ class BoardProvider {
     for (const id of ids) {
       if (before.has(id)) continue;
       const row = rowIn(prev, id) || rowIn(snap, id);
-      if (row && row.title && this.isMine(row)) this.closeClaudeTab(id, row.title).catch(() => { /* logged inside */ });
+      if (this.mayCloseTabOf(row, snap)) this.closeClaudeTab(id, row.title).catch(() => { /* logged inside */ });
     }
   }
 
@@ -1036,7 +1051,7 @@ class BoardProvider {
       + (moveError ? '; move failed: ' + moveError : '')
       + (result.keptError ? '; card record not removed: ' + result.keptError : ''));   // its window drops it after a minute; closed before that, the card shows once more
     this.post({ type: 'endResult', sessionId, ok: result.ok, code: result.code, message: result.message || '', archived: Boolean(result.archived), archiveError: result.archiveError || null, moved: Boolean(result.moved), moveError });
-    if (result.ok && result.archived && this.isMine(row)) await this.closeClaudeTab(sessionId, row.title);   // ended first, so Claude Code has nothing running to ask about; another window closes its own
+    if (result.ok && result.archived && this.mayCloseTabOf(row)) await this.closeClaudeTab(sessionId, row.title);   // ended first, so Claude Code has nothing running to ask about; another window closes its own
     if (result.ok && result.archiveError) vscode.window.showWarningMessage('Ended, not archived: ' + label + ' (' + result.archiveError + ')');
     else if (result.ok && moveError) vscode.window.showWarningMessage('Archived on the board; transcript not moved: ' + moveError);
     else if (result.ok) vscode.window.setStatusBarMessage((result.archived ? 'Archived: ' : 'Ended: ') + label, 3000);
@@ -1136,7 +1151,7 @@ class BoardProvider {
     else this.log.info('archive ' + sessionId + ' (ended)' + (r.moveError ? ': transcript not moved: ' + r.moveError : ''));
     if (r.ok && r.moveError) vscode.window.showWarningMessage('Archived on the board; transcript not moved: ' + r.moveError);
     this.post({ type: 'archivePastResult', sessionId, ok: Boolean(r.ok), message: r.ok ? '' : r.message });
-    if (r.ok && this.isMine(row)) await this.closeClaudeTab(sessionId, row.title);
+    if (r.ok && this.mayCloseTabOf(row)) await this.closeClaudeTab(sessionId, row.title);
     this.schedule(0);
   }
 

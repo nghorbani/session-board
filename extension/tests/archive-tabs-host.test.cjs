@@ -133,3 +133,30 @@ test('the poll: a session of another window, newly archived, closes no tab in th
   await provider.refresh();
   assert.deepEqual(vscode.__closedTabs, [], 'window 2 closes its own tab');
 });
+
+test('an ended session\'s tab can be open in any window: archiving it closes that tab here, also when its folder belongs to another window', async () => {
+  const { provider } = boot({ archivePast: async () => ({ ok: true }) }, { last: lastWith('Spike', [{ sessionId: B, title: 'Old run', status: 'ended', live: false, window: W2 }]) });
+  const [old] = tabsOpen(claudeTab('Old run'), claudeTab('Spike'));
+  await provider.archivePast(B);
+  assert.deepEqual(vscode.__closedTabs, [old]);
+});
+
+test('an ended session\'s tab stays when a running session of this window carries the same title: that tab may be the running one\'s', async () => {
+  const { provider } = boot({ archivePast: async () => ({ ok: true }) }, { last: lastWith('Spike', [{ sessionId: B, title: 'Spike', status: 'ended', live: false, window: W2 }]) });
+  tabsOpen(claudeTab('Spike'));
+  await provider.archivePast(B);
+  assert.deepEqual(vscode.__closedTabs, []);
+});
+
+test('the poll: an ended session archived elsewhere loses its tab in the window that holds it, whichever window its folder belongs to', async () => {
+  let archived = new Set();
+  const snap = () => ({ sessions: [], ended: archived.has(B) ? [] : [{ sessionId: B, title: 'Old run', status: 'ended', live: false, window: W2 }], order: { show: 'auto' }, limits: {}, usage: null });
+  const { provider } = boot(Object.assign({ snapshot: async () => snap(), readArchivedStrict: () => new Set(archived) }, quiet), { noSnapshot: true });
+  provider.stopped = false;
+  provider.schedule = () => {};
+  const [old] = tabsOpen(claudeTab('Old run'));
+  await provider.refresh();
+  archived = new Set([B]);
+  await provider.refresh();
+  assert.deepEqual(vscode.__closedTabs, [old]);
+});
