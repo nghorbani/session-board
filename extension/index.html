@@ -762,7 +762,7 @@ function rowHtml(s, limits, opts) {
     // Archive on the row itself, under the menu's own conditions: a running row (it asks first) or an ended one in a list, never an archived one
     var archAct = s.archived || (pe && pe.kind === 'pending') || (state.pendingArchive[sid] && state.pendingArchive[sid] > Date.now()) ? null
       : isLive && !opts.past ? 'archive' : opts.ended ? 'archivepast' : null;
-    if (archAct) arch = '<button class="arch" data-act="' + archAct + '" aria-label="Archive" title="' + (archAct === 'archive'
+    if (archAct) arch = '<button class="arch" data-act="' + archAct + '" tabindex="-1" aria-label="Archive" title="' + (archAct === 'archive'
       ? 'archive: end this session, keep it off the board and close its Claude Code tab (asks first)'
       : 'archive: off the board, and its Claude Code tab closes') + '">' + ARCHIVE_ICON + '</button>';
     var age = note ? '<span class="age note' + (flashing ? '' : ' busy') + '">' + esc(note) + '</span>' : '<span class="age">' + esc(fmtAge(rowMinutes(s))) + '</span>';
