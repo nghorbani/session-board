@@ -1736,6 +1736,36 @@ test('page: a poll that lands between the press on ⋯ and its release does not 
   await page.close();
 });
 
+test('page: a hovered row shows Archive beside its id, over the end of the title, so nothing moves; a running row asks Archive? first (Enter archives), an ended row is archived at once; an archived row has none', opts, async () => {
+  fake.calls.length = 0;
+  fake.snapshot = snapshotOf([
+    row(A, 'A running session with a title long enough to reach the buttons', 'idle', Object.assign({ activityAt: ago(1) }, win(1, 'alpha'))),
+    row(B, 'Archived and waiting', 'waiting', Object.assign({ pid: 200, archived: true, archivedBy: 'board', activityAt: ago(2) }, win(1, 'alpha'))),
+  ], Object.assign({ thisWindowId: 1, ended: [ended(F, 'Ended a while ago', Object.assign({ activityAt: ago(9) }, win(1, 'alpha')))] }, auto));
+  const page = await openPage();
+  await page.until((x) => x.rows.length === 3, 'the rows');
+  const look = (id) => page.eval('(function () { var r = document.querySelector(' + JSON.stringify(rowSel(id)) + '); var a = r.querySelector(".arch"); var t = r.querySelector(".title").getBoundingClientRect(); var d = r.querySelector(".sid").getBoundingClientRect();'
+    + ' return { arch: a ? Number(getComputedStyle(a).opacity) : null, act: a ? a.getAttribute("data-act") : null, title: Math.round(t.width), sid: Math.round(d.left), sidShown: d.width > 0, over: a ? Math.round(a.getBoundingClientRect().right) <= Math.round(d.left) : null }; })()');
+  const still = await look(A);
+  assert.deepEqual([still.arch, still.act], [0, 'archive'], 'drawn, not shown, until the row is hovered');
+  assert.equal((await look(B)).arch, null, 'an archived row has no Archive button');
+  await page.pointer(rowSel(A) + ' .title', 'move');
+  const hovered = await look(A);
+  assert.deepEqual([hovered.arch, hovered.sidShown, hovered.over, hovered.title, hovered.sid], [1, true, true, still.title, still.sid], 'shown on hover, left of the id; the title and the id keep their place');
+  await page.pointer(rowSel(A) + ' .arch');
+  let s = await page.until((x) => x.confirmText === 'Archive?', 'the confirm');
+  assert.equal(s.focusedAct, 'archive', 'the confirm has the focus');
+  assert.equal(fake.calls.filter((c) => c.path.startsWith('/api/end/')).length, 0, 'nothing sent before the confirm');
+  await page.press('Enter');
+  await page.until(() => fake.calls.some((c) => c.path === '/api/end/' + A), 'the end request');
+  assert.equal(fake.calls.find((c) => c.path === '/api/end/' + A).query, '?archive=1');
+  await page.pointer(rowSel(F) + ' .title', 'move');
+  assert.deepEqual([(await look(F)).arch, (await look(F)).act], [1, 'archivepast']);
+  await page.pointer(rowSel(F) + ' .arch');
+  await page.until(() => fake.calls.some((c) => c.path === '/api/archive/' + F), 'the archive of the ended row, at once');
+  await page.close();
+});
+
 // -- groups ------------------------------------------------------------------------------------
 
 const G1 = '0a0a0a0a-1111-4111-8111-111111111111';

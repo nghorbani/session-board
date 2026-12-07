@@ -195,6 +195,10 @@ installed.
 - `groups-host.test.cjs`: the `groups` message (op fields only, `groupsResult` with the seq) and
   `within` on the `locks` message.
 - `server-groups.test.cjs`: `POST /api/groups` and `within` on `POST /api/locks`.
+- `archive-tabs-host.test.cjs`: Archive closes the session's Claude Code tab: after an archive
+  that worked (running and ended), by title cut to 200 code points, never when two tabs match or
+  the archive failed; and on the poll that first sees a board archive, with a failed folder read
+  taken as no news.
 - `shim/transcript.cjs`: the transcript line constructors that `steps.test.cjs` and
   `steps-service.test.cjs` share.
 - `steps.test.cjs`: `steps.cjs` against JSONL written into a temp dir: the active path across a
@@ -272,6 +276,14 @@ real `claude` call; new page behaviour gets a scripted snapshot in the page suit
   respawns a killed process, so the board runs `claude stop <job id>` (the row's 8-character
   `id`) and waits for the pid to go; the conversation is kept and `claude --bg --resume
   <session id>` continues it under the same id.
+- **Archive closes the tab**: Claude Code 2.1.337 has no command to close a session tab; its tabs
+  are webview panels whose `viewType` names `claudeVSCodePanel`, labelled with the session title
+  cut to 200 code points (a second tab with the same title is padded with spaces). After an
+  archive that worked, `closeClaudeTab()` closes the one such tab whose trimmed label is the
+  cut title, through `vscode.window.tabGroups.close()` (this window only). Every window's poll
+  compares `readArchivedStrict()` with the set of its previous poll and closes the tab of each
+  newly archived session by the title from the snapshot before; its first poll and a failed
+  read only keep note.
 - **Archive**: ⤓ is `endSession(id, { archive: true })`. `applyArchive()` records the id
   when the outcome is `ended`, `gone` or `unknown` (all "not running") as one marker file
   `%LOCALAPPDATA%\SessionBoard\archived\<id>.json` (no shared list, so windows and the
@@ -500,6 +512,13 @@ real `claude` call; new page behaviour gets a scripted snapshot in the page suit
   moment settle on the last write; a 0.13.0 window ignores groups and shows grouped rows in
   their window sections, and its `move` rewrites a group lock as a window lock: run one build
   in every window.
+  A drag (index.html `dropTarget()`): a row of the same list goes through `applyDrop()`; a row
+  of another group, or of the dragged row's own window section, through `dropInto()`, one
+  `move` with `lock: { slot, move }` that `planDrop()` computes for the target list (the same
+  plan `applyDrop()` uses); a group's head, or the own window section's head, through
+  `moveToGroup()`. Render waits for the drag to end, so `homeDropsHtml()` draws a hidden
+  stand-in for every window whose rows are all grouped, and dragstart only sets classes
+  (`body.dragging` shows the group heads a filter hides, `.home-drop.show` the stand-in).
 - **The row and its menu**: `rowHtml()` draws one line per session; `lightOf()` picks the
   light (the shape and colour per state are CSS), `statusLine()` the words and since when for
   the tooltip, the hidden span the row's `aria-describedby` points at, and the details. The

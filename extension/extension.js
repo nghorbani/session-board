@@ -63,6 +63,25 @@ const USAGE_HIDDEN_MS = 15 * 60 * 1000;
 
 /** A file name for an export, from a session title: without the characters a file name
     cannot hold on Windows, of a length a path can take, never empty. */
+/*
+ * Claude Code's session tabs: webview panels whose viewType names claudeVSCodePanel, labelled with
+ * the session's title cut to 200 code points (a second tab with the same title is padded with
+ * spaces). Claude Code has no command to close one, so Archive closes it through the tab API, and
+ * only in the window it runs in: every window does that for its own tabs.
+ */
+const CLAUDE_TAB_TITLE_MAX = 200;
+function claudeTabTitle(title) { return Array.from(String(title)).slice(0, CLAUDE_TAB_TITLE_MAX).join('').trimEnd(); }
+function isClaudeTab(tab) { return Boolean(tab && tab.input && typeof tab.input.viewType === 'string' && tab.input.viewType.includes('claudeVSCodePanel')); }
+/** A row of a snapshot by id: running, ended or archived and ended. */
+function rowIn(snap, sessionId) {
+  if (!snap) return null;
+  for (const list of [snap.sessions, snap.ended, snap.archivedEnded]) {
+    const r = (list || []).find((s) => s.sessionId === sessionId);
+    if (r) return r;
+  }
+  return null;
+}
+
 function exportFileName(name) {
   const clean = String(name || '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').replace(/^[ .]+|[ .]+$/g, '').slice(0, 80).trim();
   return clean || 'steps';
@@ -265,7 +284,9 @@ class BoardProvider {
       const snap = await core.snapshot({ includeProgrammatic: Boolean(vscode.workspace.getConfiguration('claudeCode').get('claudeProcessWrapper')) });
       if (mySeq === this.seq) {          // an older result never overwrites a newer one
         snap.thisWindowId = core.windowIdForExthost(process.pid) || null;   // the page lists this window's section first
+        const prev = this.last;
         this.last = snap;
+        this.closeTabsOfNewlyArchived(prev, snap);
         this.noteClaudeArchiveError(snap);
         this.push();
         this.updateBadge();
@@ -909,6 +930,49 @@ class BoardProvider {
 
   // -- ending ----------------------------------------------------------------------------
 
+  /**
+   * Close the session's Claude Code tab in this window: the one Claude Code tab whose label is the
+   * session's title. None, or more than one (two sessions with one title), and the tabs stay.
+   */
+  async closeClaudeTab(sessionId, title) {
+    const groups = vscode.window.tabGroups;
+    if (!groups || !title) return false;
+    const want = claudeTabTitle(title);
+    const tabs = [];
+    for (const g of groups.all) for (const t of g.tabs) if (isClaudeTab(t) && String(t.label).trimEnd() === want) tabs.push(t);
+    if (tabs.length !== 1) {
+      if (tabs.length > 1) this.log.info('archive ' + sessionId + ': ' + tabs.length + ' Claude Code tabs carry its title; left open');
+      return false;
+    }
+    try {
+      await groups.close(tabs[0]);
+      this.log.info('archive ' + sessionId + ': closed its Claude Code tab');
+      return true;
+    } catch (e) {
+      this.log.warn('archive ' + sessionId + ': its Claude Code tab did not close: ' + String((e && e.message) || e));
+      return false;
+    }
+  }
+
+  /**
+   * After a poll: a session archived on the board since the previous poll (in any window, or the
+   * browser page) loses its Claude Code tab in this window. The first poll of this window only
+   * takes note, so a tab restored for a session archived long ago stays.
+   */
+  closeTabsOfNewlyArchived(prev, snap) {
+    let ids = null;
+    try { ids = core.readArchivedStrict(); } catch (_) { ids = null; }
+    if (!ids) return;                                      // a failed read is no news: the last good one stays the reference
+    const before = this.archivedSeen;
+    this.archivedSeen = ids;
+    if (!before) return;
+    for (const id of ids) {
+      if (before.has(id)) continue;
+      const row = rowIn(prev, id) || rowIn(snap, id);
+      if (row && row.title) this.closeClaudeTab(id, row.title).catch(() => { /* logged inside */ });
+    }
+  }
+
   /** ✕ (end) and ⤓ (archive: end, then keep the session off the board) share this path. */
   async endSession(sessionId, force, archive) {
     const row = this.sessionRow(sessionId);
@@ -933,6 +997,7 @@ class BoardProvider {
       + (moveError ? '; move failed: ' + moveError : '')
       + (result.keptError ? '; card record not removed: ' + result.keptError : ''));   // its window drops it after a minute; closed before that, the card shows once more
     this.post({ type: 'endResult', sessionId, ok: result.ok, code: result.code, message: result.message || '', archived: Boolean(result.archived), archiveError: result.archiveError || null, moved: Boolean(result.moved), moveError });
+    if (result.ok && result.archived && row) await this.closeClaudeTab(sessionId, row.title);   // ended first, so Claude Code has nothing running to ask about
     if (result.ok && result.archiveError) vscode.window.showWarningMessage('Ended, not archived: ' + label + ' (' + result.archiveError + ')');
     else if (result.ok && moveError) vscode.window.showWarningMessage('Archived on the board; transcript not moved: ' + moveError);
     else if (result.ok) vscode.window.setStatusBarMessage((result.archived ? 'Archived: ' : 'Ended: ') + label, 3000);
@@ -1026,11 +1091,13 @@ class BoardProvider {
 
   /** ⤓ on an ended row: the archive marker, then the transcript move; the page hears the outcome. */
   async archivePast(sessionId) {
+    const row = this.sessionRow(sessionId);
     const r = await core.archivePast(sessionId);
     if (!r.ok) this.log.warn('archive ' + sessionId + ' failed: ' + r.message);
     else this.log.info('archive ' + sessionId + ' (ended)' + (r.moveError ? ': transcript not moved: ' + r.moveError : ''));
     if (r.ok && r.moveError) vscode.window.showWarningMessage('Archived on the board; transcript not moved: ' + r.moveError);
     this.post({ type: 'archivePastResult', sessionId, ok: Boolean(r.ok), message: r.ok ? '' : r.message });
+    if (r.ok && row) await this.closeClaudeTab(sessionId, row.title);
     this.schedule(0);
   }
 

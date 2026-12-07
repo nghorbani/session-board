@@ -4,6 +4,7 @@ Your Claude Code sessions at a glance, across every VS Code window: who is waiti
 who is working, how much context each has used, and how much of your usage limits is left.
 A row's actions (Steps, Details, Rename, Move to group, Lock, Mute, Archive, End) are under ⋯
 at the end of the row, which shows when you point at it, or under a right-click on the row.
+Archive also shows on the row itself, beside the id, when you point at it.
 
 Every session is one line: a light for its state, its title, the first 8 characters of its id
 and the time. Click a row to jump to that session, and search every session on disk by title
@@ -86,7 +87,9 @@ Anthropic; it reads the local files and CLI output that Claude Code leaves on yo
   or as Claude Code shows it (`Session f8005c0d`).
 - **Groups**: + group in the header starts one; type its name and press Enter (Escape drops
   it). A group takes sessions from any window: Move to group in a row's menu, or New group…
-  there to start one with that row in it. Groups come first, in their order, above a line;
+  there to start one with that row in it; or drag a row by its grip onto a group's head, or
+  between a group's rows to lock it at that place, and back onto its own window section to
+  take it out of its group. Groups come first, in their order, above a line;
   the window sections below list the rows in no group. A grouped row of another window names
   that window. A group's menu (⋯ on its head, a right-click, or Shift+F10 on a focused head)
   renames it (F2 does too), moves it up or down, and deletes it: its sessions go back to their
@@ -144,14 +147,21 @@ Anthropic; it reads the local files and CLI output that Claude Code leaves on yo
   confirmation; the flag changes at once.
 - **The grip moves the row, Lock in place holds it**: drag the grip at the left edge onto
   another row of its list, or press Alt+Up or Alt+Down on the focused row. No confirmation;
-  the row moves at once and is locked where it lands.
+  the row moves at once and is locked where it lands. Dropped on a group's head, the row joins
+  that group unlocked; dropped between the rows of a group, it joins and is locked there. A
+  grouped row dropped on its own window section leaves its group (a window whose sessions are
+  all in groups shows a place for it while you drag). Another window's section refuses it.
 - **End session** ends the session and everything it started (its subagents and tool
   processes). `End?` then takes the place of the id and the time: press Enter or click it to
   end, Escape, Tab or a click elsewhere to keep the session. It waits while it has the focus,
   else for 3 s. Busy or waiting sessions ask once more; in-flight work is lost. The transcript
   stays and Claude Code's picker still offers "Resume session".
 - **Archive** ends the session exactly like End session (same confirmations) and keeps it
-  off the board afterwards. It also moves the transcript from `~/.claude/projects` to
+  off the board afterwards. It shows on the row when you point at it, beside the id, and in
+  the menu. It closes the session's Claude Code tab: at once in this window, and in another
+  window running this board within a few seconds. The tab is the Claude Code tab with the
+  session's title (Claude Code has no command to close one by id), so when two tabs carry the
+  same title both stay open. It also moves the transcript from `~/.claude/projects` to
   `%LOCALAPPDATA%\SessionBoard\transcripts`, so Claude Code's session list drops it at its
   next refresh. If it runs again later (a resume), it comes back on its own only when it is
   waiting for you; "Show N archived" lists the others (with "all" they sit in their window

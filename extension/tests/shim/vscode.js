@@ -61,6 +61,9 @@ const api = {
   __statTypes: Object.create(null),     // fsPath -> FileType (default: File) for a path that should stat ok
   __statCalls: [],                      // every fsPath workspace.fs.stat was asked about, in order
   __extensions: Object.create(null),    // extensionId -> { packageJSON: { version } }, what extensions.getExtension(id) returns
+  __tabGroups: [],      // what window.tabGroups.all returns: [{ tabs: [{ label, input }] }]
+  __closedTabs: [],     // every tab window.tabGroups.close(tab) was given, in order
+  __tabCloseError: null, // a message: window.tabGroups.close rejects with it
   __reset() {
     api.__providers.length = 0;
     api.__status.length = 0;
@@ -89,6 +92,9 @@ const api = {
     api.__pick = undefined;
     for (const k of Object.keys(api.__commands)) delete api.__commands[k];
     for (const k of Object.keys(api.__extensions)) delete api.__extensions[k];
+    api.__tabGroups.length = 0;
+    api.__closedTabs.length = 0;
+    api.__tabCloseError = null;
   },
   window: {
     state: { focused: true },
@@ -116,6 +122,15 @@ const api = {
     },
     showTextDocument: async (doc) => { api.__shownDocs.push(doc); return {}; },
     showSaveDialog: async (opts) => { api.__saveDialogs.push(opts); return api.__saveTarget; },
+    tabGroups: {
+      get all() { return api.__tabGroups; },
+      close: async (tab) => {
+        if (api.__tabCloseError) throw new Error(api.__tabCloseError);
+        api.__closedTabs.push(tab);
+        for (const g of api.__tabGroups) { const i = g.tabs.indexOf(tab); if (i !== -1) g.tabs.splice(i, 1); }
+        return true;
+      },
+    },
   },
   commands: {
     registerCommand: (id, fn) => { api.__commands[id] = fn; return disposable(); },
@@ -148,6 +163,8 @@ const api = {
     },
   },
   FileType: { File: 1, Directory: 2 },
+  TabInputWebview: class TabInputWebview { constructor(viewType) { this.viewType = viewType; } },
+  TabInputText: class TabInputText { constructor(uri) { this.uri = uri; } },
   ProgressLocation: { Notification: 15 },
   ViewColumn: { Active: -1, Beside: -2, One: 1 },
   Uri: {

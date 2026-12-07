@@ -898,10 +898,14 @@ const ARCHIVE_OK = new Set(['ended', 'gone', 'unknown']);   // outcomes that mea
 
 function archiveMarker(sessionId) { return path.join(ARCHIVE_DIR, sessionId + '.json'); }
 
-/** The UUID-named .json files of one marker dir as a Set of ids: existence is the flag, the content is not read. */
-function idSet(dir) {
+/**
+ * The UUID-named .json files of one marker dir as a Set of ids: existence is the flag, the content
+ * is not read. A folder that cannot be read reads as empty, or, with `strict`, as null (a missing
+ * folder is still empty): a caller that acts on what changed must not take a failed read for news.
+ */
+function idSet(dir, strict) {
   let names = [];
-  try { names = fs.readdirSync(dir); } catch (_) { return new Set(); }
+  try { names = fs.readdirSync(dir); } catch (e) { return strict && !(e && e.code === 'ENOENT') ? null : new Set(); }
   const ids = new Set();
   for (const name of names) {
     const id = name.endsWith('.json') ? name.slice(0, -5) : null;
@@ -912,6 +916,8 @@ function idSet(dir) {
 
 /** The archived ids: the UUID-named marker files. Existence is the flag; the content is informational. */
 function readArchived() { return idSet(ARCHIVE_DIR); }
+/** The archived ids, or null when the folder could not be read. */
+function readArchivedStrict() { return idSet(ARCHIVE_DIR, true); }
 
 function archivedIds() { return [...readArchived()]; }
 
@@ -3138,6 +3144,7 @@ module.exports = {
   endSession,
   applyArchive,
   readArchived,
+  readArchivedStrict,
   archivedIds,
   archiveSession,
   unarchiveSession,

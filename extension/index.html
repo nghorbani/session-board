@@ -168,11 +168,11 @@
    * The grip sits in the left gutter of the list and takes no width in the row.
    */
   .section-body, #l-results, #l-archived { padding-left: 12px; container-type: inline-size; }
-  .row { position: relative; padding: 0 6px 0 4px; border-radius: 4px; cursor: pointer; }
+  .row { position: relative; padding: 0 6px 0 4px; border-radius: 4px; cursor: pointer; --row-tint: transparent; }
   .row > .line { display: flex; align-items: center; gap: 6px; height: 24px; min-width: 0; }
-  .row:hover, .row.menu-open { background: var(--panel-2); }
-  .row.waiting { background: color-mix(in srgb, var(--wait) 14%, transparent); }
-  .row.waiting:hover, .row.waiting.menu-open { background: color-mix(in srgb, var(--wait) 22%, transparent); }
+  .row:hover, .row.menu-open { --row-tint: var(--panel-2); background: var(--row-tint); }
+  .row.waiting { --row-tint: color-mix(in srgb, var(--wait) 14%, transparent); background: var(--row-tint); }
+  .row.waiting:hover, .row.waiting.menu-open { --row-tint: color-mix(in srgb, var(--wait) 22%, transparent); background: var(--row-tint); }
   .row:focus-visible { outline: 1px solid var(--focus); outline-offset: -1px; }
   .row button:focus-visible, #menu .mi:focus-visible { outline: 1px solid var(--focus); outline-offset: -1px; }
   .row .handle {
@@ -218,6 +218,16 @@
     font: 11px/1 var(--mono); color: var(--dim); font-variant-numeric: tabular-nums;
   }
   .row .sid:hover { color: var(--text); text-decoration: underline; }
+  /* the marks, the id and the time; Archive is laid over what lies left of them while the row is hovered or focused */
+  .row .tail { flex: none; position: relative; display: flex; align-items: center; gap: 6px; height: 24px; }
+  .row .arch {
+    position: absolute; right: calc(100% + 2px); top: 0; width: 24px; height: 24px; padding: 0; margin: 0; opacity: 0;   /* not hidden: a render gives the focus back to it */
+    display: flex; align-items: center; justify-content: center; border: none; border-radius: 4px; color: var(--text);
+    background-color: var(--bg); background-image: linear-gradient(var(--row-tint), var(--row-tint));   /* the row's own background, so the title does not show through */
+  }
+  .row .arch svg { width: 14px; height: 14px; }
+  .row:hover .arch, .row:focus-within .arch, .row.menu-open .arch { opacity: 1; }
+  .row .arch:hover { background-image: linear-gradient(color-mix(in srgb, var(--text) 12%, transparent), color-mix(in srgb, var(--text) 12%, transparent)), linear-gradient(var(--row-tint), var(--row-tint)); }
   .tm { flex: none; position: relative; width: 24px; height: 24px; display: flex; align-items: center; justify-content: flex-end; }
   .tm .age { font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .tm .age.note { position: absolute; right: 0; padding-left: 4px; background: var(--bg); color: var(--text); }
@@ -352,6 +362,7 @@ var SEARCH_PAUSE_MS = 400;     // typing searches every session by title after t
 var ORDER_PENDING_MS = 10000;   // a lock change or a switch holds its result until a snapshot agrees, at most this long (a lock change of the browser page: counted from the moment its request leaves)
 var LOCK_REPLY_MS = 30000;      // the browser page gives a lock request this long for its answer; then the request has failed
 var GRIP = '<svg width="10" height="16" viewBox="0 0 10 16" aria-hidden="true"><circle cx="3" cy="3" r="1.25" fill="currentColor"/><circle cx="7" cy="3" r="1.25" fill="currentColor"/><circle cx="3" cy="8" r="1.25" fill="currentColor"/><circle cx="7" cy="8" r="1.25" fill="currentColor"/><circle cx="3" cy="13" r="1.25" fill="currentColor"/><circle cx="7" cy="13" r="1.25" fill="currentColor"/></svg>';
+var ARCHIVE_ICON = '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.8" y="2.6" width="12.4" height="3.2" rx=".8" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2.9 5.8v6.6a1 1 0 0 0 1 1h8.2a1 1 0 0 0 1-1V5.8M6.3 8.6h3.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>';
 var LOCK_ON = '<svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.2 7.2V5.1a2.8 2.8 0 0 1 5.6 0v2.1" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><rect x="3.4" y="7.2" width="9.2" height="6.4" rx="1.3" fill="currentColor"/></svg>';
 
 var state = {
@@ -741,13 +752,19 @@ function rowHtml(s, limits, opts) {
 
   var marks = (locked ? '<span class="mark lock" title="locked: it keeps its place, the others sort around it">' + LOCK_ON + '</span>' : '')
     + (muted ? '<span class="mark muted" title="muted: no notifications, not counted">' + BELL_OFF + '</span>' : '');
-  var tail;
+  var tail, arch = '';
   if (confirmLive(pe)) {
     tail = pe.archive
       ? '<button class="confirm" data-act="archive" title="press again to end this session and keep it off the board; Escape keeps it">Archive?</button>'
       : '<button class="confirm" data-act="end" title="press again to end this session and everything it started; Escape keeps it">End?</button>';
   } else {
     var note = flashing ? fl.text : pe && pe.kind === 'pending' ? (pe.archive ? 'archiving…' : 'ending…') : state.retitling[sid] ? 'naming…' : '';
+    // Archive on the row itself, under the menu's own conditions: a running row (it asks first) or an ended one in a list, never an archived one
+    var archAct = s.archived || (pe && pe.kind === 'pending') || (state.pendingArchive[sid] && state.pendingArchive[sid] > Date.now()) ? null
+      : isLive && !opts.past ? 'archive' : opts.ended ? 'archivepast' : null;
+    if (archAct) arch = '<button class="arch" data-act="' + archAct + '" aria-label="Archive" title="' + (archAct === 'archive'
+      ? 'archive: end this session, keep it off the board and close its Claude Code tab (asks first)'
+      : 'archive: off the board, and its Claude Code tab closes') + '">' + ARCHIVE_ICON + '</button>';
     var age = note ? '<span class="age note' + (flashing ? '' : ' busy') + '">' + esc(note) + '</span>' : '<span class="age">' + esc(fmtAge(rowMinutes(s))) + '</span>';
     tail = '<button class="sid" data-act="copyval" data-key="sid" data-copy="' + esc(sid) + '" title="' + esc(sid) + ' (click to copy)">' + esc(String(sid).slice(0, 8)) + '</button>'
       + '<span class="tm">' + age + '<button class="more" data-act="menu" aria-haspopup="menu" aria-expanded="' + (menuOpen ? 'true' : 'false') + '" aria-label="Actions" title="actions (right-click or Shift+F10)">⋯</button></span>';
@@ -768,7 +785,7 @@ function rowHtml(s, limits, opts) {
     + '<span class="light ' + light + '" role="img" aria-label="' + esc(statusWords(s, light)) + '" title="' + esc(line) + '"></span>'
     + '<span class="' + h.cls + '">' + (opts.past ? markQuery(h.text, opts.query) : esc(h.text)) + '</span>'
     + (opts.tag ? '<span class="wtag" title="' + esc('VS Code window ' + opts.tag) + '">' + esc(opts.tag) + '</span>' : '')
-    + ctxNumber(s, limits, opts) + marks + tail
+    + ctxNumber(s, limits, opts) + '<span class="tail">' + arch + marks + tail + '</span>'
     + '<span class="sr" id="' + esc(stId) + '">' + esc(line) + '</span>'
     + '</div>'
     + (pe && pe.kind === 'error' ? '<div class="rowerr">' + esc(pe.message || 'failed') + '</div>' : '')
@@ -1345,7 +1362,7 @@ function onRowClick(ev) {
       openMenu(el, anchorOf(btn), ev.detail === 0);                          // Enter or Space on ⋯: the first item takes the focus
       return;
     }
-    runAction(act, sid, btn.getAttribute('data-copy'), false);
+    runAction(act, sid, btn.getAttribute('data-copy'), btn.classList.contains('arch'));   // from Archive on the row, as from the menu, the focus goes to its confirm
     return;
   }
   state.menuToggle = null;
