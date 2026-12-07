@@ -185,6 +185,7 @@
   .row.dragging { opacity: .5; }
   .row.drop-before { box-shadow: inset 0 2px 0 0 var(--busy); }
   .row.drop-after { box-shadow: inset 0 -2px 0 0 var(--busy); }
+  .section-head.drop-into, .home-drop.drop-into { box-shadow: inset 0 0 0 1px var(--busy); border-radius: 4px; }
 
   /* the light: colour and shape, so the state reads without colour too */
   .light { flex: 0 0 9px; height: 9px; display: inline-flex; align-items: center; justify-content: center; }
@@ -267,6 +268,12 @@
   .gerr { color: var(--crit); font-size: 11px; margin: -4px 0 6px 18px; }
   .gempty { color: var(--dim); font-size: 11.5px; padding: 2px 0 4px 4px; }
   .gsec.nomatch { display: none; }
+  body.dragging .gsec.nomatch { display: block; }   /* a drag shows every group's head, the ones a filter hides too */
+  /* the stand-in of a window whose rows are all in groups: shown only while one of them is dragged */
+  .home-drop { display: none; margin: 4px 0 10px; padding: 4px 6px; border: 1px dashed var(--line); border-radius: 4px; }
+  .home-drop.show { display: block; }
+  .home-drop .home-label { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--dim); }
+  .home-drop .empty { padding: 2px 0; font-size: 11.5px; color: var(--dim); }
   .grule { border-top: 1px solid var(--line); margin: 4px 0 14px; }
   .addgroup { font-size: 11px; padding: 2px 8px; color: var(--dim); background: var(--panel); }
   .addgroup:hover { color: var(--text); }
@@ -757,7 +764,7 @@ function rowHtml(s, limits, opts) {
     + (board ? ' data-group="' + esc(opts.group || sectionKey(s)) + '" tabindex="0"' : opts.past ? '' : ' tabindex="0"')
     + ' aria-describedby="' + esc(stId) + '" title="' + esc(tip) + '">'
     + '<div class="line">'
-    + (board ? '<span class="handle" draggable="true" title="drag to move this row; it is locked where you drop it (Alt+Up or Alt+Down with the keyboard)" aria-hidden="true">' + GRIP + '</span>' : '')
+    + (board ? '<span class="handle" draggable="true" title="drag to move this row; it is locked where you drop it. Onto the head of a group: into that group (Alt+Up or Alt+Down moves it with the keyboard)" aria-hidden="true">' + GRIP + '</span>' : '')
     + '<span class="light ' + light + '" role="img" aria-label="' + esc(statusWords(s, light)) + '" title="' + esc(line) + '"></span>'
     + '<span class="' + h.cls + '">' + (opts.past ? markQuery(h.text, opts.query) : esc(h.text)) + '</span>'
     + (opts.tag ? '<span class="wtag" title="' + esc('VS Code window ' + opts.tag) + '">' + esc(opts.tag) + '</span>' : '')
@@ -1193,18 +1200,29 @@ function toggleLock(sid) {
   return sendLocks({ set: set, within: containerOf(at.sec) });
 }
 
-/** Put `sid` directly before or after `targetSid` in their section and lock it there; another locked card gets a new slot only when the drop moved it (see below). */
+/** Put `sid` directly before or after `targetSid` in their section and lock it there; another locked card gets a new slot only when the drop moved it (see planDrop). */
 function applyDrop(sid, targetSid, before) {
   var at = placeOf(sid), target = placeOf(targetSid);
   if (!at || !target || sid === targetSid || at.sec.key !== target.sec.key) return false;
-  var rows = at.sec.list.filter(function (s) { return s.sessionId !== sid; });
-  var i = rows.indexOf(target.row);
-  if (i === -1) return false;
-  rows.splice(before ? i : i + 1, 0, at.row);
+  var req = planDrop(sid, at.row, at.sec, target.row, before);
+  if (!req) return false;
+  req.within = containerOf(at.sec);
+  return sendLocks(req);
+}
+
+/**
+ * The slots a drop writes when `moving` lands before or after `targetRow` in `sec` (its own list or
+ * another one): { set, move }, or null when the target is not in the list.
+ */
+function planDrop(sid, moving, sec, targetRow, before) {
+  var rows = sec.list.filter(function (s) { return s.sessionId !== sid; });
+  var i = rows.indexOf(targetRow);
+  if (i === -1) return null;
+  rows.splice(before ? i : i + 1, 0, moving);
   // The moved card is locked at its new place. Another locked card gets a new slot when the drop
   // changed its place; one that stays where it is keeps its slot, which may lie past the end of
   // this list and mean a place in a longer one (the same section with the switch on auto).
-  var was = at.sec.list;
+  var was = sec.list;
   var plan = function (all) {
     var set = {}, move = {};
     rows.forEach(function (s, index) {
@@ -1218,8 +1236,43 @@ function applyDrop(sid, targetSid, before) {
   // A slot that was left alone can still sort its card to another place than the one it was
   // dropped around (two locks past the end, two on one slot). Then every lock is written at the place it has.
   if (placeRows(rows, slotAfter).some(function (s, index) { return s !== rows[index]; })) req = plan(true);
-  req.within = containerOf(at.sec);
-  return sendLocks(req);
+  return req;
+}
+
+/** The list a section key stands for, as the board shows it now; null when it is not there. */
+function sectionByKey(key) {
+  var secs = boardSections();
+  for (var i = 0; i < secs.length; i++) if (secs[i].key === key) return secs[i];
+  return null;
+}
+
+/**
+ * A drop between the rows of another list: the row changes its group (into a group, or back to its
+ * window section) and is locked at the place, in one request; the locked rows of that list the drop
+ * shifts get their new slots in the same request.
+ */
+function dropInto(sid, key, targetSid, before) {
+  var at = placeOf(sid), sec = sectionByKey(key);
+  if (!at) { notice('the session is gone'); return false; }
+  if (!sec) { notice(key.charAt(0) === 'g' ? 'the group is gone' : 'that list is gone'); return false; }
+  var target = null;
+  for (var i = 0; i < sec.list.length; i++) if (sec.list[i].sessionId === targetSid) target = sec.list[i];
+  var req = target ? planDrop(sid, at.row, sec, target, before) : null;
+  if (!req) return false;
+  var gid = containerOf(sec), slot = req.set[sid];
+  return sendGroups({ op: 'move', sessionId: sid, group: gid, lock: { slot: slot, move: req.move } }, function (o) {
+    o.member(sid, gid);
+    o.lock(sid, slot, gid);
+    Object.keys(req.move).forEach(function (id) { o.lock(id, req.move[id], gid); });
+  });
+}
+
+/** A drop on a group's head (or its empty line), or on the row's own window section: in that group, or out of its group, unlocked. */
+function dropOnHead(sid, key) {
+  if (!placeOf(sid)) { notice('the session is gone'); return; }
+  var gid = key.charAt(0) === 'g' ? key.slice(1) : null;
+  if (gid && !groupById(gid)) { notice('the group is gone'); return; }
+  moveToGroup(sid, gid);
 }
 
 /** Alt+Up / Alt+Down: the card goes past its visible neighbour (a row the filter hides is no neighbour); the ends are no-ops. */
@@ -1235,7 +1288,7 @@ function moveByOne(sid, delta) {
 function refocus(sid) { var el = document.querySelector('.row[data-session="' + sid + '"]'); if (el && el.focus) el.focus(); }
 
 function clearDropMarks() {
-  Array.prototype.forEach.call(document.querySelectorAll('.row.drop-before, .row.drop-after'), function (r) { r.classList.remove('drop-before', 'drop-after'); });
+  Array.prototype.forEach.call(document.querySelectorAll('.drop-before, .drop-after, .drop-into'), function (r) { r.classList.remove('drop-before', 'drop-after', 'drop-into'); });
 }
 
 function endDrag() {
@@ -1243,6 +1296,8 @@ function endDrag() {
   state.drag = null;
   clearDropMarks();
   Array.prototype.forEach.call(document.querySelectorAll('.row.dragging'), function (r) { r.classList.remove('dragging'); });
+  document.body.classList.remove('dragging');
+  Array.prototype.forEach.call(document.querySelectorAll('.home-drop.show'), function (h) { h.classList.remove('show'); });
   if (state.renderDue) { state.renderDue = false; render(); }
 }
 
@@ -2112,6 +2167,27 @@ function sectionHtml(sec, limits) {
   return '<div class="' + cls + '" data-section="' + esc(sec.key) + '">' + sectionHead(sec, sec.label, count, sec.thisWindow) + '<div class="section-body" role="list">' + body + '</div></div>';
 }
 
+/**
+ * A hidden stand-in for every window whose rows on the board are all in groups, so a grouped row of
+ * that window can be dropped back into it; dragstart shows the one of the dragged row (render waits
+ * for the drag to end, so it is drawn beforehand).
+ */
+function homeDropsHtml(g) {
+  var shown = Object.create(null), homes = Object.create(null), order = [];
+  g.sections.forEach(function (sec) { shown[sec.key] = true; });
+  g.groups.forEach(function (sec) {
+    sec.list.forEach(function (s) {
+      var key = sectionKey(s);
+      if (shown[key] || homes[key]) return;
+      homes[key] = sectionLabel(s);
+      order.push(key);
+    });
+  });
+  return order.map(function (key) {
+    return '<div class="home-drop" data-home="' + esc(key) + '"><div class="home-label">' + esc(homes[key]) + '</div><div class="empty">Drop here to take it out of the group</div></div>';
+  }).join('');
+}
+
 /** Where every row of the sections sits before a render, by session id. */
 function rowTops() {
   var tops = Object.create(null);
@@ -2262,7 +2338,8 @@ function render() {
   var windowsHtml = g.sections.map(function (sec) { return sectionHtml(sec, limits); }).join('');
   document.getElementById('addGroup').style.display = hasGroups() ? '' : 'none';
   document.getElementById('sections').innerHTML = (groupsHtml ? groupsHtml + '<div class="grule" role="separator"></div>' : '')
-    + (windowsHtml || (g.groups.some(function (sec) { return sec.shown.length || sec.archived.length; }) ? '' : '<div class="group"><div class="empty">' + emptyText + '</div></div>'));
+    + (windowsHtml || (g.groups.some(function (sec) { return sec.shown.length || sec.archived.length; }) ? '' : '<div class="group"><div class="empty">' + emptyText + '</div></div>'))
+    + homeDropsHtml(g);
 
   var archived = g.archived;
   var archivedHtml = '';
@@ -2419,38 +2496,83 @@ document.addEventListener('keydown', function (ev) {
   if (moveByOne(sid, ev.key === 'ArrowUp' ? -1 : 1)) refocus(sid);
 });
 
-// The grip is the only draggable element; a drop lands on a row of the same list (data-group), anywhere else is refused.
+/*
+ * The grip is the only draggable element. Where a drop lands:
+ *   a row of the same list          placed and locked there (applyDrop)
+ *   a row of another group          into that group, locked there (dropInto)
+ *   another group's head            into that group, unlocked (dropOnHead)
+ *   its own window section          out of its group: locked between rows, unlocked on the head
+ *                                   or on the stand-in of a window that shows no section
+ * Anywhere else (another window's section, an archived row, its own group's head) is refused.
+ * Nothing renders during a drag; dragstart only sets classes, so the dragged row stays the element
+ * the browser drags.
+ */
+function dropTarget(ev, d) {
+  var t = ev.target;
+  if (!t || !t.closest) return null;
+  var row = t.closest('#sections .row[data-session]');
+  if (row) {
+    var key = row.getAttribute('data-group');
+    if (!key) return null;                                 // an archived row holds no place
+    if (key === d.key || key.charAt(0) === 'g' || (d.gid && key === d.home)) return { kind: 'row', key: key, el: row, sid: row.getAttribute('data-session') };
+    return null;
+  }
+  var home = t.closest('#sections .home-drop.show');
+  if (home) return d.gid && home.getAttribute('data-home') === d.home ? { kind: 'head', key: d.home, el: home } : null;
+  var sec = t.closest('#sections .section[data-section]');
+  if (!sec) return null;
+  var skey = sec.getAttribute('data-section');
+  var head = sec.querySelector(':scope > .section-head') || sec;
+  if (skey.charAt(0) === 'g') return skey === d.key ? null : { kind: 'head', key: skey, el: head };
+  return d.gid && skey === d.home ? { kind: 'head', key: skey, el: head } : null;
+}
+
 document.addEventListener('dragstart', function (ev) {
   var h = ev.target.closest ? ev.target.closest('.handle') : null;
   var row = h ? h.closest('.row[data-session]') : null;
   if (!row || !row.getAttribute('data-group')) { if (h) ev.preventDefault(); return; }
-  state.drag = { sid: row.getAttribute('data-session'), key: row.getAttribute('data-group'), over: null };
-  try { ev.dataTransfer.setData('text/plain', state.drag.sid); ev.dataTransfer.effectAllowed = 'move'; } catch (_) { /* no dataTransfer on a synthetic event */ }
+  var sid = row.getAttribute('data-session');
+  var at = placeOf(sid);
+  var gid = at ? containerOf(at.sec) : null;
+  state.drag = { sid: sid, key: row.getAttribute('data-group'), gid: gid, home: at ? sectionKey(at.row) : null, over: null };
+  try { ev.dataTransfer.setData('text/plain', sid); ev.dataTransfer.effectAllowed = 'move'; } catch (_) { /* no dataTransfer on a synthetic event */ }
   row.classList.add('dragging');
+  document.body.classList.add('dragging');
+  if (gid) {
+    Array.prototype.forEach.call(document.querySelectorAll('#sections .home-drop'), function (el) { if (el.getAttribute('data-home') === state.drag.home) el.classList.add('show'); });
+  }
 });
 document.addEventListener('dragover', function (ev) {
   var d = state.drag;
   if (!d) return;
-  var row = ev.target.closest ? ev.target.closest('.row[data-session]') : null;
-  if (!row || row.getAttribute('data-group') !== d.key) return;   // no preventDefault: the drop is refused here
+  var t = dropTarget(ev, d);
+  if (!t) return;                                          // no preventDefault: the drop is refused here
   ev.preventDefault();
   if (ev.dataTransfer) { try { ev.dataTransfer.dropEffect = 'move'; } catch (_) { /* read-only on some events */ } }
-  var rect = row.getBoundingClientRect();
-  var before = ev.clientY < rect.top + rect.height / 2;
-  var sid = row.getAttribute('data-session');
-  if (d.over && d.over.sid === sid && d.over.before === before) return;   // nothing changed: no DOM work
+  var before = false;
+  if (t.kind === 'row') { var rect = t.el.getBoundingClientRect(); before = ev.clientY < rect.top + rect.height / 2; }
+  var token = t.kind + ':' + t.key + ':' + (t.sid || '') + ':' + before;
+  if (d.over && d.over.token === token) return;            // nothing changed: no DOM work
   clearDropMarks();
-  if (sid !== d.sid) row.classList.add(before ? 'drop-before' : 'drop-after');
-  d.over = { sid: sid, before: before };
+  if (t.kind === 'head') t.el.classList.add('drop-into');
+  else if (t.sid !== d.sid) t.el.classList.add(before ? 'drop-before' : 'drop-after');
+  d.over = { token: token };
 });
 document.addEventListener('drop', function (ev) {
   var d = state.drag;
   if (!d) return;
-  var row = ev.target.closest ? ev.target.closest('.row[data-session]') : null;
-  if (!row || row.getAttribute('data-group') !== d.key) return;
+  var t = dropTarget(ev, d);
+  if (!t) return;
   ev.preventDefault();
-  var rect = row.getBoundingClientRect();
-  applyDrop(d.sid, row.getAttribute('data-session'), ev.clientY < rect.top + rect.height / 2);
+  if (t.kind === 'head') { dropOnHead(d.sid, t.key); return; }
+  var rect = t.el.getBoundingClientRect();
+  var before = ev.clientY < rect.top + rect.height / 2;
+  if (t.key === d.key) {
+    if (!placeOf(d.sid)) { notice('the session is gone'); return; }
+    applyDrop(d.sid, t.sid, before);
+    return;
+  }
+  dropInto(d.sid, t.key, t.sid, before);
 });
 document.addEventListener('dragend', endDrag);
 

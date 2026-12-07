@@ -183,6 +183,19 @@ const SAMPLE = `(function () {
   };
 })()`;
 
+/** In the page: the element a drag spec names, the height a drop there has, and whether a person could see it. */
+const DRAG_JS = `
+  var findDrop = function (spec) {
+    if (spec.row) return document.querySelector('.row[data-session="' + spec.row + '"]');
+    if (spec.head) return document.querySelector('#sections .section-head[data-group-id="' + spec.head + '"]');
+    if (spec.section) return document.querySelector('#sections .section[data-section="' + spec.section + '"] > .section-head');
+    if (spec.home) return document.querySelector('#sections .home-drop[data-home="' + spec.home + '"]');
+    if (spec.gempty) return document.querySelector('#sections [data-section="g' + spec.gempty + '"] .gempty');
+    return null;
+  };
+  var dropY = function (t, spec) { var r = t.getBoundingClientRect(); return spec.row ? (spec.before ? r.top + 1 : r.bottom - 1) : r.top + r.height / 2; };
+  var shownEl = function (t) { var r = t.getBoundingClientRect(); return r.width > 0 && r.height > 0; };`;
+
 /** One page of the board in the test Chrome: its target, its evaluator and what every kind of page needs. */
 async function attachPage(query) {
   const { targetId } = await cdp.send('Target.createTarget', { url: 'http://127.0.0.1:' + PORT + '/' + (query || '') });
@@ -293,6 +306,31 @@ async function attachPage(query) {
       await mouse('mouseMoved', b.x, b.y);
       await mouse('mousePressed', b.x, b.y, { button: 'left', clickCount: 1 });
       await mouse('mouseReleased', b.x, b.y, { button: 'left', clickCount: 1 });
+    },
+    /*
+     * A drag by a row's grip, step by step, with synthetic drag events (VS Code's side bar runs the
+     * browser's own drag; these stand in for it). `spec` names the target: { row, before },
+     * { head: groupId }, { section: key } (a window section's head), { home: key } (the stand-in of a
+     * window with no ungrouped row), { gempty: groupId } (an empty group's line).
+     */
+    dragStart: (sid) => ev('(function () { var h = document.querySelector(' + JSON.stringify(rowSel(sid) + ' .handle') + '); if (!h) return { error: "no handle" };'
+      + ' window.__dt = new DataTransfer(); window.__dragFrom = h; h.closest(".row").__probe = true;'
+      + ' h.dispatchEvent(new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer: window.__dt })); return { started: Boolean(state.drag) }; })()'),
+    dragOver: (spec) => ev('(function (spec) {' + DRAG_JS + ' var t = findDrop(spec); if (!t) return { error: "no target" };'
+      + ' var over = new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: window.__dt, clientY: dropY(t, spec) }); t.dispatchEvent(over);'
+      + ' return { allowed: over.defaultPrevented, shown: shownEl(t), marks: document.querySelectorAll(".row.drop-before, .row.drop-after").length, into: document.querySelectorAll(".drop-into").length,'
+      + ' sameSource: Boolean(window.__dragFrom && window.__dragFrom.isConnected && window.__dragFrom.closest(".row").__probe) }; })(' + JSON.stringify(spec) + ')'),
+    dropOn: (spec) => ev('(function (spec) {' + DRAG_JS + ' var t = findDrop(spec); if (!t) return { error: "no target" };'
+      + ' t.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: window.__dt, clientY: dropY(t, spec) })); return true; })(' + JSON.stringify(spec) + ')'),
+    dragEnd: () => ev('(function () { var h = window.__dragFrom; if (h) h.dispatchEvent(new DragEvent("dragend", { bubbles: true, cancelable: true, dataTransfer: window.__dt })); window.__dragFrom = null; return true; })()'),
+    /** The whole drag: start, over the target, drop there, end. Returns what the dragover saw. */
+    dragTo: async (sid, spec) => {
+      const st = await page.dragStart(sid);
+      if (st.error || !st.started) return Object.assign({ allowed: false }, st);
+      const over = await page.dragOver(spec);
+      if (!over.error) await page.dropOn(spec);
+      await page.dragEnd();
+      return over;
     },
     /** What a row's menu offers ('act' or 'act:off' when disabled), read from the open menu, which Escape then closes. */
     menu: async (sid) => {
@@ -1896,6 +1934,160 @@ test('page: a lock counts only in its own container: a window lock does not plac
   await page.act(C, 'lock');
   await page.until(() => locksCalls().length === 1, 'the POST');
   assert.deepEqual(locksCalls()[0], { set: { [C]: 2 }, move: {}, clear: [], within: G1 });
+  await page.close();
+});
+
+// -- drag and drop with groups -----------------------------------------------------------------
+
+/** A board with a group of two (one of another window, locked second), an empty group and two windows. */
+function dragBoard(extra) {
+  return snapshotOf([
+    row(A, 'Alpha', 'idle', Object.assign({ groupId: G1, activityAt: ago(1) }, win(1, 'alpha'))),
+    row(B, 'Beta', 'idle', Object.assign({ pid: 200, groupId: G1, activityAt: ago(2), lockSlot: 1, lockGroup: G1 }, win(2, 'beta'))),
+    row(C, 'Gamma', 'idle', Object.assign({ pid: 300, activityAt: ago(3) }, win(1, 'alpha'))),
+    row(D, 'Delta', 'idle', Object.assign({ pid: 400, activityAt: ago(4) }, win(1, 'alpha'))),
+    row(Q, 'Elsewhere window', 'idle', Object.assign({ pid: 600, activityAt: ago(5) }, win(2, 'beta'))),
+  ], Object.assign({ thisWindowId: 1, groups: [grp(G1, 'Release', 0, { members: 2 }), grp(G2, 'Empty', 1)] }, extra));
+}
+
+test('page: a row dropped between the rows of a group joins it, locked at that place, and the group\'s locks it shifts move with it; one dropped on a group\'s head joins it unlocked; the head of its own group and another window\'s section refuse it', opts, async () => {
+  fake.calls.length = 0;
+  fake.groups = groupsOk;
+  fake.snapshot = dragBoard();
+  const page = await openPage();
+  let s = await page.until((x) => x.sections.length === 4, 'two groups and two windows');
+  assert.deepEqual([secOf(s, 'g' + G1).rows, secOf(s, 'w1').rows, s.locked], [[A, B], [C, D], [B]]);
+  let r = await page.dragTo(C, { row: A, before: true });
+  assert.deepEqual([r.allowed, r.marks], [true, 1], 'a row of another list takes the drop and is marked');
+  s = await page.until((x) => secOf(x, 'g' + G1).rows.length === 3, 'C in the group at once');
+  assert.deepEqual([secOf(s, 'g' + G1).rows, secOf(s, 'w1').rows, s.locked.slice().sort(), s.dropMarks], [[C, A, B], [D], [B, C].sort(), 0]);
+  await page.until(() => groupsCalls().length === 1, 'the POST');
+  assert.deepEqual(groupsCalls()[0], { op: 'move', sessionId: C, group: G1, lock: { slot: 0, move: { [B]: 2 } } });
+  assert.equal(locksCalls().length, 0, 'one request: the move carries its locks');
+  fake.snapshot = dragBoard();
+  fake.snapshot.sessions[1].lockSlot = 2;
+  Object.assign(fake.snapshot.sessions[2], { groupId: G1, lockSlot: 0, lockGroup: G1 });
+  fake.snapshot.groups[0].members = 3;
+  r = await page.dragTo(D, { head: G2 });
+  assert.deepEqual([r.allowed, r.into, r.marks], [true, 1, 0], 'a group head takes the drop and is marked as a whole');
+  s = await page.until((x) => secOf(x, 'g' + G2).rows.includes(D), 'D in the empty group at once');
+  assert.equal(await page.eval('document.querySelector(\'[data-section="g' + G2 + '"] .gempty\') === null'), true, 'the empty line is gone');
+  assert.equal(s.locked.includes(D), false, 'not locked');
+  await page.until(() => groupsCalls().length === 2, 'the second POST');
+  assert.deepEqual(groupsCalls()[1], { op: 'move', sessionId: D, group: G2 });
+  r = await page.dragTo(A, { head: G1 });
+  assert.deepEqual([r.allowed, r.into], [false, 0], 'its own group\'s head: refused');
+  r = await page.dragTo(A, { section: 'w2' });
+  assert.equal(r.allowed, false, 'another window\'s section head: refused');
+  r = await page.dragTo(A, { row: Q, before: true });
+  assert.deepEqual([r.allowed, r.marks], [false, 0], 'a row of another window\'s section: refused');
+  await sleep(300);
+  assert.equal(groupsCalls().length, 2, 'nothing sent for a refused drop');
+  await page.close();
+});
+
+test('page: a grouped row dropped on its own window section leaves the group (between rows: locked there; on the head: unlocked); the last grouped row of a window with no section shows a stand-in only during its drag, without replacing the row it drags', opts, async () => {
+  fake.calls.length = 0;
+  fake.groups = groupsOk;
+  const rows = () => [
+    row(A, 'Alpha', 'idle', Object.assign({ groupId: G1, activityAt: ago(1) }, win(1, 'alpha'))),
+    row(B, 'Beta', 'idle', Object.assign({ pid: 200, groupId: G1, activityAt: ago(2) }, win(1, 'alpha'))),
+    row(C, 'Gamma', 'idle', Object.assign({ pid: 300, activityAt: ago(3) }, win(1, 'alpha'))),
+    row(D, 'Delta', 'idle', Object.assign({ pid: 400, groupId: G1, activityAt: ago(4) }, win(2, 'beta'))),
+  ];
+  fake.snapshot = snapshotOf(rows(), { thisWindowId: 1, groups: [grp(G1, 'Release', 0, { members: 3 })] });
+  const page = await openPage();
+  let s = await page.until((x) => x.sections.length === 2, 'the group and this window');
+  assert.deepEqual([secOf(s, 'g' + G1).rows, secOf(s, 'w1').rows, secOf(s, 'w2')], [[A, B, D], [C], undefined]);
+  const homeShown = () => page.eval('(function () { var h = document.querySelector(\'#sections .home-drop[data-home="w2"]\'); if (!h) return null; var r = h.getBoundingClientRect(); return r.width > 0 && r.height > 0; })()');
+  assert.equal(await homeShown(), false, 'the stand-in for window 2 is drawn hidden');
+  let r = await page.dragTo(A, { row: C, before: false });
+  assert.deepEqual([r.allowed, r.marks], [true, 1], 'a row of its own window takes it');
+  s = await page.until((x) => secOf(x, 'w1').rows.length === 2, 'A back in its window at once');
+  assert.deepEqual([secOf(s, 'w1').rows, s.locked], [[C, A], [A]], 'after C and locked there');
+  await page.until(() => groupsCalls().length === 1, 'the POST');
+  assert.deepEqual(groupsCalls()[0], { op: 'move', sessionId: A, group: null, lock: { slot: 1, move: {} } });
+  fake.snapshot = snapshotOf(rows().map((x) => x.sessionId === A ? Object.assign(x, { groupId: null, lockSlot: 1, lockGroup: null }) : x), { thisWindowId: 1, groups: [grp(G1, 'Release', 0, { members: 2 })] });
+  r = await page.dragTo(B, { section: 'w1' });
+  assert.deepEqual([r.allowed, r.into], [true, 1], 'its window\'s head takes it');
+  s = await page.until((x) => secOf(x, 'w1').rows.includes(B), 'B back in its window');
+  assert.equal(s.locked.includes(B), false, 'unlocked');
+  await page.until(() => groupsCalls().length === 2, 'the second POST');
+  assert.deepEqual(groupsCalls()[1], { op: 'move', sessionId: B, group: null });
+  fake.snapshot = snapshotOf(rows().map((x) => x.sessionId === A ? Object.assign(x, { groupId: null, lockSlot: 1, lockGroup: null }) : x.sessionId === B ? Object.assign(x, { groupId: null }) : x), { thisWindowId: 1, groups: [grp(G1, 'Release', 0, { members: 1 })] });
+  await page.dragStart(D);
+  r = await page.dragOver({ home: 'w2' });
+  assert.deepEqual([r.allowed, r.shown, r.into, r.sameSource], [true, true, 1, true], 'the stand-in shows and takes the drop; the dragged row is the same element');
+  r = await page.dragOver({ home: 'w1' });
+  assert.ok(r.error, 'no stand-in for a window that shows its section');
+  await page.dropOn({ home: 'w2' });
+  await page.dragEnd();
+  s = await page.until((x) => secOf(x, 'w2') && secOf(x, 'w2').rows.includes(D), 'D back in its window');
+  await page.until(() => groupsCalls().length === 3, 'the third POST');
+  assert.deepEqual(groupsCalls()[2], { op: 'move', sessionId: D, group: null });
+  fake.snapshot = snapshotOf(rows().map((x) => Object.assign(x, { groupId: null }, x.sessionId === A ? { lockSlot: 1, lockGroup: null } : {})), { thisWindowId: 1, groups: [grp(G1, 'Release', 0)] });
+  await page.dragStart(C);
+  assert.equal(await page.eval('document.querySelectorAll("#sections .home-drop").length === 0 || Array.prototype.every.call(document.querySelectorAll("#sections .home-drop"), function (h) { return h.getBoundingClientRect().height === 0; })'), true, 'a row in no group shows no stand-in');
+  await page.dragEnd();
+  await page.close();
+});
+
+test('page: while a filter hides a group, a drag shows its head, which takes the drop', opts, async () => {
+  fake.calls.length = 0;
+  fake.groups = groupsOk;
+  fake.snapshot = dragBoard();
+  const page = await openPage();
+  await page.until((x) => x.sections.length === 4, 'the board');
+  await page.type('Gamma');
+  await page.until((x) => x.rows.length === 1, 'the filter');
+  const headShown = () => page.eval('(function () { var h = document.querySelector(' + JSON.stringify(headOf(G2)) + '); return Boolean(h) && h.getBoundingClientRect().height > 0; })()');
+  assert.equal(await headShown(), false, 'the empty group is hidden by the filter');
+  await page.dragStart(C);
+  assert.equal(await headShown(), true, 'its head shows during the drag');
+  const r = await page.dragOver({ head: G2 });
+  assert.deepEqual([r.allowed, r.sameSource], [true, true]);
+  await page.dropOn({ head: G2 });
+  await page.dragEnd();
+  await page.until(() => groupsCalls().length === 1, 'the POST');
+  assert.deepEqual(groupsCalls()[0], { op: 'move', sessionId: C, group: G2 });
+  await page.close();
+});
+
+test('page: a move by a drop that the server refuses puts the row back and says why; a drop after the dragged session left the board sends nothing and says so', opts, async () => {
+  fake.calls.length = 0;
+  fake.groups = () => ({ status: 400, body: { ok: false, error: 'no such group (deleted in another window?)' } });
+  fake.snapshot = dragBoard();
+  const page = await openPage();
+  await page.until((x) => x.sections.length === 4, 'the board');
+  await page.dragTo(C, { row: A, before: false });
+  let s = await page.until((x) => x.notice !== null, 'the refusal');
+  assert.equal(s.notice, 'group change failed: no such group (deleted in another window?)');
+  s = await page.until((x) => secOf(x, 'w1').rows.includes(C), 'C back in its window');
+  assert.deepEqual([secOf(s, 'g' + G1).rows, s.locked], [[A, B], [B]], 'the group and its locks as they were');
+  fake.groups = groupsOk;
+  const before = groupsCalls().length;
+  await page.dragStart(D);
+  fake.snapshot = snapshotOf(dragBoard().sessions.filter((x) => x.sessionId !== D), { thisWindowId: 1, groups: dragBoard().groups });
+  await polls(2);
+  const r = await page.dragOver({ head: G2 });
+  assert.equal(r.allowed, true);
+  await page.dropOn({ head: G2 });
+  await page.dragEnd();
+  s = await page.until((x) => x.notice === 'the session is gone', 'the notice');
+  await sleep(300);
+  assert.equal(groupsCalls().length, before, 'nothing sent');
+  await page.close();
+});
+
+test('page (webview): a drop into a group posts one groups message with the move and its lock', opts, async () => {
+  const page = await openWebviewPage(dragBoard());
+  await page.until((x) => x.sections.length === 4, 'the board');
+  const r = await page.dragTo(C, { row: B, before: false });
+  assert.equal(r.allowed, true);
+  const s = await page.until((x) => x.posted.some((m) => m.type === 'groups'), 'the message');
+  const msg = s.posted.filter((m) => m.type === 'groups')[0];
+  assert.deepEqual(msg, { type: 'groups', op: 'move', sessionId: C, group: G1, lock: { slot: 2, move: {} }, seq: msg.seq });
+  assert.equal(s.posted.some((m) => m.type === 'locks'), false, 'no separate locks message');
   await page.close();
 });
 
