@@ -218,6 +218,11 @@
     font: 11px/1 var(--mono); color: var(--dim); font-variant-numeric: tabular-nums;
   }
   .row .sid:hover { color: var(--text); text-decoration: underline; }
+  /* Claude Code's short name (folder and two hex) in place of the id: cut, never wider than 96 px, 74 px in a narrow row */
+  .row .sid.named { display: inline-flex; align-items: center; max-width: 96px; overflow: hidden; white-space: nowrap; line-height: 24px; }
+  .row .sid.named .np { min-width: 0; overflow: hidden; text-overflow: ellipsis; }   /* the folder part gives way */
+  .row .sid.named .ns { flex: none; }                                                   /* the two hex that tell the sessions of a folder apart stay */
+  @container (max-width: 380px) { .row .sid.named { max-width: 74px; } }
   /* the marks, the id and the time; Archive is laid over what lies left of them while the row is hovered or focused */
   .row .tail { flex: none; position: relative; display: flex; align-items: center; gap: 6px; height: 24px; }
   .row .arch {
@@ -718,6 +723,22 @@ function copyText(sid, text) {
  * (⋯, a right-click, Shift+F10) holds the actions. A confirm for End or Archive takes the place
  * of the id and the time.
  */
+/**
+ * The short name Claude Code gives a running session (its folder and two hex, the name other
+ * sessions address it by), or null: an ended session has none, a session without one carries
+ * its id's first 8 characters, and a name set by a rename is the title already.
+ */
+function shortName(s) {
+  var n = s.name ? String(s.name) : '';
+  return n && n !== String(s.sessionId).slice(0, 8) && n !== s.title ? n : null;
+}
+
+/** A short name in two parts: what may be cut (the folder), and the hex end that always shows. */
+function nameHtml(n) {
+  var m = /^(.*\S)(-[0-9a-f]{1,4})$/i.exec(n);
+  return m ? '<span class="np">' + esc(m[1]) + '</span><span class="ns">' + esc(m[2]) + '</span>' : '<span class="np">' + esc(n) + '</span>';
+}
+
 function rowHtml(s, limits, opts) {
   opts = opts || {};
   var sid = s.sessionId;
@@ -766,7 +787,9 @@ function rowHtml(s, limits, opts) {
       ? 'archive: end this session, keep it off the board and close its Claude Code tab (asks first)'
       : 'archive: off the board, and its Claude Code tab closes') + '">' + ARCHIVE_ICON + '</button>';
     var age = note ? '<span class="age note' + (flashing ? '' : ' busy') + '">' + esc(note) + '</span>' : '<span class="age">' + esc(fmtAge(rowMinutes(s))) + '</span>';
-    tail = '<button class="sid" data-act="copyval" data-key="sid" data-copy="' + esc(sid) + '" title="' + esc(sid) + ' (click to copy)">' + esc(String(sid).slice(0, 8)) + '</button>'
+    var short = shortName(s);
+    tail = '<button class="sid' + (short ? ' named' : '') + '" data-act="copyval" data-key="sid" data-copy="' + esc(short || sid) + '" title="'
+      + esc(short ? short + ': the name Claude Code gives this session (click to copy); id ' + sid : sid + ' (click to copy)') + '">' + (short ? nameHtml(short) : esc(String(sid).slice(0, 8))) + '</button>'
       + '<span class="tm">' + age + '<button class="more" data-act="menu" aria-haspopup="menu" aria-expanded="' + (menuOpen ? 'true' : 'false') + '" aria-label="Actions" title="actions (right-click or Shift+F10)">⋯</button></span>';
   }
 

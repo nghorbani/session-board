@@ -6,8 +6,8 @@ A row's actions (Steps, Details, Rename, Move to group, Lock, Mute, Archive, End
 at the end of the row, which shows when you point at it, or under a right-click on the row.
 Archive also shows on the row itself, beside the id, when you point at it.
 
-Every session is one line: a light for its state, its title, the first 8 characters of its id
-and the time. Click a row to jump to that session, and search every session on disk by title
+Every session is one line: a light for its state, its title, its short name (`cuvis-ai-8f`)
+or the first 8 characters of its id, and the time. Click a row to jump to that session, and search every session on disk by title
 or content. Groups of your own collect sessions from any window under a topic. Steps shows a
 session's story: what it printed, asked and did, to read, search and comment on.
 
@@ -71,7 +71,7 @@ Anthropic; it reads the local files and CLI output that Claude Code leaves on yo
   or are unseen (green). It goes down as you answer or open them.
 - **Each row is one line**: the light, the session's title (Claude Code's: a rename wins over
   the generated title; a session with neither shows its last prompt, else "Untitled"), marks,
-  the first 8 characters of its id and the time since its last message (since it started
+  its short name and the time since its last message (since it started
   working, for a working session). **The light says the state by colour and by shape**: an
   amber diamond needs you (the row is tinted too), a green dot in a ring answered and not
   opened since (opening it or sending a new prompt clears it), a blue dot working (it pulses
@@ -80,7 +80,11 @@ Anthropic; it reads the local files and CLI output that Claude Code leaves on yo
   since when ("permission prompt · waiting 4m", "working 1m 40s", "answered 2m ago, not
   opened since"). Marks: a lock when the row keeps its place, a struck bell when it is muted,
   and a context number when the context is past the save line (amber) or at the compact line
-  (red). **A click on the id copies the full id.** Details in the menu folds out the status,
+  (red). The short name is the one Claude Code gives a running session and other sessions
+  address it by: its folder and two hex characters, such as `cuvis-ai-8f`. A long name is cut
+  in its folder part, never in its last characters. An ended session, or one without a name,
+  shows the first 8 characters of its id instead. **A click on the name copies the name, a
+  click on the id the full id.** Details in the menu folds out the status,
   the full id, the agent name (the one other Claude sessions use for it, such as
   `cuvis-ai-6c`), when the session started, its process, its window, its context and its
   transcript path; a click on a value copies it. Search finds a session by its id, typed bare

@@ -695,6 +695,37 @@ test('page: every row shows the first 8 characters of its id, and a click copies
   await page.close();
 });
 
+test('page: a running session shows the short name Claude Code gives it in place of the id, and a click copies the name; without a name, with the id as its name, or with its title as its name, a row keeps the 8 characters of its id; a long name is cut', opts, async () => {
+  fake.calls.length = 0;
+  const LONG = 'illerpark-kauf-and-a-much-longer-folder-name-d3';
+  fake.snapshot = snapshotOf([
+    row(A, 'Spike', 'idle', { name: 'cuvis-ai-8f', activityAt: ago(1) }),
+    row(B, 'Other', 'idle', { pid: 200, name: B.slice(0, 8), activityAt: ago(2) }),
+    row(C, 'Renamed in the CLI', 'idle', { pid: 300, name: 'Renamed in the CLI', activityAt: ago(3) }),
+    row(D, 'Far away', 'idle', { pid: 400, name: LONG, activityAt: ago(4) }),
+  ], Object.assign({ ended: [ended(F, 'Ended', { activityAt: ago(9) })] }, auto));
+  const page = await openPage();
+  let s = await page.until((x) => x.rows.length === 5, 'the rows');
+  assert.deepEqual(s.sids.slice().sort(), [A + '=cuvis-ai-8f', B + '=' + B.slice(0, 8), C + '=' + C.slice(0, 8), D + '=' + LONG, F + '=' + F.slice(0, 8)].sort());
+  assert.match(await page.eval('document.querySelector(' + JSON.stringify(rowSel(A) + ' .sid') + ').title'), new RegExp(A), 'the full id in its tooltip');
+  await page.click(rowSel(A) + ' .sid');
+  s = await page.until((x) => x.copied === 'cuvis-ai-8f', 'the name copied');
+  await page.click(rowSel(B) + ' .sid');
+  s = await page.until((x) => x.copied === B, 'the full id copied where the id shows');
+  // the folder part is cut, never the two hex at its end: they tell one session of a folder from the next
+  const cut = (id) => page.eval('(function () { var e = document.querySelector(' + JSON.stringify(rowSel(id) + ' .sid') + '); var np = e.querySelector(".np"), ns = e.querySelector(".ns");'
+    + ' return { width: Math.round(e.getBoundingClientRect().width), cut: np ? np.scrollWidth > np.clientWidth : null, overflow: np ? getComputedStyle(np).textOverflow : null, end: ns ? ns.textContent : null, endShown: ns ? ns.scrollWidth <= ns.clientWidth + 1 && ns.getBoundingClientRect().width > 0 : null }; })()');
+  const long = await cut(D);
+  assert.deepEqual([long.width <= 96, long.cut, long.overflow, long.end, long.endShown], [true, true, 'ellipsis', '-d3', true], JSON.stringify(long));
+  const short = await cut(A);
+  assert.deepEqual([short.cut, short.end, short.endShown], [false, '-8f', true], 'a name that fits is shown whole: ' + JSON.stringify(short));
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 300, height: 800, deviceScaleFactor: 1, mobile: false }, page.sessionId);
+  await sleep(200);
+  const narrow = await cut(A);
+  assert.deepEqual([narrow.end, narrow.endShown, narrow.width <= 74], ['-8f', true, true], 'in a narrow side bar the end still shows: ' + JSON.stringify(narrow));
+  await page.close();
+});
+
 test('page: a search row shows its id too, and its details carry the transcript path', opts, async () => {
   fake.calls.length = 0;
   fake.snapshot = snapshotOf([]);
@@ -2182,7 +2213,7 @@ test('page (webview): in a light theme the lights take the darker shades, each a
 
 test('page: at 300 and 400 px a grouped, locked, muted row of another window keeps a title of 100 px or more and nothing overflows, in the side bar and in a narrow browser window; the context number goes below a 340 px row', opts, async () => {
   const snap = snapshotOf([
-    row(A, 'A rather long title for a session that works on the parser and its tests', 'idle', Object.assign({ groupId: G1, lockSlot: 0, lockGroup: G1, muted: true, contextTokens: 95000, pct: 95 }, win(2, 'a-window-with-a-long-name'))),
+    row(A, 'A rather long title for a session that works on the parser and its tests', 'idle', Object.assign({ name: 'session-dashboard-with-a-long-name-3f', groupId: G1, lockSlot: 0, lockGroup: G1, muted: true, contextTokens: 95000, pct: 95 }, win(2, 'a-window-with-a-long-name'))),
     row(B, 'Short', 'idle', Object.assign({ pid: 200 }, win(1, 'here'))),
   ], { thisWindowId: 1, groups: [grp(G1, 'Release', 0, { members: 1 })] });
   for (const webview of [true, false]) {
@@ -2232,8 +2263,8 @@ test('page: the board at 300 px matches its picture (two groups, every light and
   snap.groups = [grp(G1, 'Release 0.23', 0, { members: 2 }), grp(G2, 'Docs', 1)];
   snap.sessions = [
     row(A, 'Permission for the release script', 'waiting', Object.assign({ groupId: G1, statusUpdatedAt: at - 4 * 60000, activityAt: at - 4 * 60000 }, win(2, 'cuvis-next'))),
-    row(B, 'Builds the installer', 'busy', Object.assign({ pid: 200, groupId: G1, workingSince: at - 100000, activityAt: at - 100000, lockSlot: 1, lockGroup: G1 }, win(1, 'cuvis-ai'))),
-    row(C, 'Archive the old runs', 'idle', Object.assign({ pid: 300, activityAt: at - 3 * 60000 }, win(1, 'cuvis-ai'))),
+    row(B, 'Builds the installer', 'busy', Object.assign({ pid: 200, name: 'cuvis-ai-8f', groupId: G1, workingSince: at - 100000, activityAt: at - 100000, lockSlot: 1, lockGroup: G1 }, win(1, 'cuvis-ai'))),
+    row(C, 'Archive the old runs', 'idle', Object.assign({ pid: 300, name: 'cuvis-ai-dd', activityAt: at - 3 * 60000 }, win(1, 'cuvis-ai'))),
     row(D, 'Lentils notebook answered', 'idle', Object.assign({ pid: 400, unseen: true, unseenAt: at - 2 * 60000, activityAt: at - 2 * 60000, contextTokens: 95000, pct: 95 }, win(1, 'cuvis-ai'))),
     row(E, 'Muted watcher', 'idle', Object.assign({ pid: 500, muted: true, activityAt: at - 30 * 60000 }, win(1, 'cuvis-ai'))),
   ];
