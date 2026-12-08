@@ -4,11 +4,11 @@ Your Claude Code sessions at a glance, across every VS Code window: who is waiti
 who is working, how much context each has used, and how much of your usage limits is left.
 A row's actions (Steps, Details, Rename, Move to group, Lock, Mute, Archive, End) are under ⋯
 at the end of the row, which shows when you point at it, or under a right-click on the row.
-Archive also shows on the row itself, beside the id, when you point at it.
+Archive and Mute also show on the row itself, beside the id, when you point at it.
 
 Every session is one line: a light for its state, its title, its short name (`cuvis-ai-8f`)
 or the first 8 characters of its id, and the time. Click a row to jump to that session, and search every session on disk by title
-or content. Groups of your own collect sessions from any window under a topic. Steps shows a
+(and by content with the content switch on). Groups of your own collect sessions from any window under a topic. Steps shows a
 session's story: what it printed, asked and did, to read, search and comment on.
 
 ![Session Board in the sidebar, with example sessions](https://github.com/nghorbani/session-board/raw/HEAD/extension/media/board.png)
@@ -184,9 +184,14 @@ Anthropic; it reads the local files and CLI output that Claude Code leaves on yo
   custom user-data folders are not seen.
 - **Search**: typing narrows the sections (running and ended rows) and, after a short pause,
   searches every session on disk by title, folder and id; the results list what the sections
-  do not already show. Enter adds the transcript text (literal, case-insensitive, raw transcript text including
-  tool output); Esc or an emptied box clears. Results show live or past, the folder, up to
-  two snippets, and whether the pass was partial. Click a past session to resume it in this
+  do not already show. Enter searches by title too. With the **content** switch beside the box
+  on (Alt+C in the box switches it), Enter also searches the transcript text (literal,
+  case-insensitive, raw transcript text including tool output); turning the switch with a query
+  in the box searches it again. The switch is off whenever the board loads. Esc or an emptied
+  box clears. The results heading says what was read, "in titles" or "in titles and text". A
+  result is a row like the others, with up to two snippets under it; its folder is in the row's
+  tooltip and its transcript path in Details. A line above the results says when the pass was
+  partial. Click a past session to resume it in this
   window when its folder is open here; otherwise the resume command is copied and you can
   open the folder in a new window as the first step. An archived session's status says
   "archived here" or "archived in Claude Code"; a click on a board-archived row brings the

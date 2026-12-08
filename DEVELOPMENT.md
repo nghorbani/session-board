@@ -295,8 +295,11 @@ real `claude` call; new page behaviour gets a scripted snapshot in the page suit
   compares `readArchivedStrict()` with the set of its previous poll and closes the tab of each
   newly archived session by the title from the snapshot before; its first poll and a failed
   read only keep note. `mayCloseTabOf()` decides which window may close: a running session's
-  tab only in its own window (its process's); an ended session's in any window that holds it,
-  unless another session of that window carries the same title.
+  tab only in its own window (its process's); an ended session's in any window that holds it.
+  Either way not when another session carries the same title: a running one of this window, an
+  ended or archived one of any window, counting the archived sessions the view leaves out.
+  `claudeArchivedRows()` (core.cjs) lists those only when a tab is about to close, once per poll;
+  it answers null while Claude Code's archive cannot be read, and the tab then stays.
 - **Archive**: ⤓ is `endSession(id, { archive: true })`. `applyArchive()` records the id
   when the outcome is `ended`, `gone` or `unknown` (all "not running") as one marker file
   `%LOCALAPPDATA%\SessionBoard\archived\<id>.json` (no shared list, so windows and the
@@ -401,22 +404,30 @@ real `claude` call; new page behaviour gets a scripted snapshot in the page suit
   `show.json` as `{ show, v: 2 }` (`setShowMode()`), with `open` stored for auto: that is the
   format boards of 0.11.3 and 0.12.0 read and write, so a window still on one of them shares
   the switch with a newer window in both directions. A file without `v` is from 0.11.2, whose
-  "all" reads as auto. ⤓ on an ended row is `archivePast()`: the archive marker, then
+  "all" reads as auto. Archive on an ended row is `archivePast()`: the archive marker, then
   `stowTranscript()`. Typing in the search box filters the sections and, after 400 ms without a
-  key, runs the title search (`startSearch(false)`); Enter adds content.
-- **Ids copy on click**: the agent name and "Session <8>" on a row, and every value in the
-  details line (ⓘ), are `copyval` buttons; the page sends `copyText` to the host or uses
+  key, runs the title search (`startSearch(false)`); Enter runs `startSearch(state.searchText)`:
+  titles, and content only while the content switch (`#qText`, Alt+C in the box) is on. The
+  switch is page state, off at every load; `setSearchText()` searches the query in the box again
+  when it turns. The results heading names what was read: "in titles", or "in titles and text"
+  (titles only when ripgrep is missing).
+- **Ids copy on click**: the short name on a row (`shortName()`, else the first 8 characters of
+  the id), and every value in the details fold (Details in the row's menu, `detailsHtml()`),
+  are `copyval` buttons; the page sends `copyText` to the host or uses
   `navigator.clipboard` on the browser page. The resume command is copied only where a click
   cannot open the session (no mapped window, the browser page, a folder that is not open).
 - **Sections and Muted**: the page groups live rows with `groupSessions()` (index.html):
   one section per `window.id` (`Elsewhere` for rows without one), this window first
   (`thisWindowId`, set by the host from `windowIdForExthost(process.pid)`), then by waiting
-  and unseen rows and label. A section's label is the workspace name the board in that
+  and unseen rows and label. A press on a row's own Mute or Archive changes those counts, so
+  `holdOrder()` keeps the order last drawn while the pointer stays on that row, 3 s at most: a
+  second press lands on the same row. A section that appears meanwhile, this window's too, comes
+  after the held ones. A section's label is the workspace name the board in that
   window writes into its heartbeat (`writeHeartbeat(pid, id, vscode.workspace.name, focused)`,
   read back with `heartbeatNames()`), else the most common folder name of its sessions. The
   bell writes `%LOCALAPPDATA%\SessionBoard\muted\<id>.json` (`muteSession()`; existence is the
   flag, the content is never parsed, so a half-written file seen by another window is never
-  deleted); the struck bell unlinks it. `readMuted()` first renames any 0.10.0 marker from
+  deleted); Unmute unlinks it. `readMuted()` first renames any 0.10.0 marker from
   `blinded\` into `muted\` (one atomic rename each, so a racing window cannot bring back a mute
   removed meanwhile). `snapshot()` sets `muted` on every row and drops a marker whose session is
   neither live nor has a transcript under either root (`pruneDead()`), so a mute lasts as long
@@ -520,7 +531,8 @@ real `claude` call; new page behaviour gets a scripted snapshot in the page suit
   or `POST /api/groups` on the lock queue. `settleOverlays()` is the one lifecycle of the three:
   ok marks the entries, a snapshot that agrees ends them; not ok drops them, says why under the
   group's head and in the notice, asks for a snapshot, and brings a refused name back into its
-  field. The name field lives in `state.edit` and every key writes its text and selection
+  field (`state.editSent` holds every `seq` of one Enter: the `move` and the `rename` of a create
+  that is tried again). The name field lives in `state.edit` and every key writes its text and selection
   there, so a poll's render draws it back. Two windows that change one group at the same
   moment settle on the last write; a 0.13.0 window ignores groups and shows grouped rows in
   their window sections, and its `move` rewrites a group lock as a window lock: run one build

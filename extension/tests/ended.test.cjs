@@ -175,6 +175,29 @@ test('withArchived: Claude-archived, board-archived and stowed sessions come apa
   assert.equal(both.archivedBy, 'both');
 });
 
+test('claudeArchivedRows: the sessions Claude Code archived in the open windows\' folders, whatever the view lists; none while it archived nothing', () => {
+  clearHeartbeats();
+  heartbeat(W1, REPO);
+  assert.deepEqual(core.claudeArchivedRows(live), [], 'no state database: Claude Code archived nothing');
+  const db = core.CLAUDE_CODE_STATE_DB;
+  fs.mkdirSync(path.dirname(db), { recursive: true });
+  const { DatabaseSync } = require('node:sqlite');
+  const h = new DatabaseSync(db);
+  h.exec('CREATE TABLE ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB)');
+  h.prepare('INSERT INTO ItemTable (key, value) VALUES (?, ?)').run('Anthropic.claude-code', JSON.stringify({ hiddenSessionIds: [E] }));
+  h.close();
+  try {
+    const rows = core.claudeArchivedRows(live);
+    const e = rows.find((r) => r.sessionId === E);
+    assert.ok(e, JSON.stringify(ids(rows)));
+    assert.deepEqual([e.archivedBy, e.window.id], ['claude-code', 1]);
+    assert.equal(ids(rows).includes(A), false, 'an ended session that is not archived is not among them');
+    fs.rmSync(db, { force: true });
+    fs.writeFileSync(db, 'not a database');
+    assert.equal(core.claudeArchivedRows(live), null, 'an archive that cannot be read now: not known, so the guard keeps the tab');
+  } finally { fs.rmSync(db, { force: true }); }
+});
+
 test('withBoardArchived: the sessions archived on the board, stowed ones too, come without "all"; one archived only in Claude Code does not', () => {
   clearHeartbeats();
   heartbeat(W1, REPO);

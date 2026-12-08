@@ -61,6 +61,40 @@ test('an ended session whose tab is still open is named too, by a title cut to 2
   assert.equal(lastActive(posted), A);
 });
 
+test('a session archived in Claude Code whose tab is still open is named; one that shares its title with a running session names none (the tab may be either\'s)', () => {
+  const archivedRow = Object.assign(rowOf(A, 'Old spike', 1), { status: 'ended', live: false, archived: true });
+  const { provider, posted } = boot({}, { last: { thisWindowId: 1, sessions: [], ended: [], archivedEnded: [archivedRow], limits: {}, usage: null } });
+  const tab = claudeTab('Old spike');
+  vscode.__tabGroups.push({ tabs: [tab], activeTab: tab });
+  provider.push();
+  assert.equal(lastActive(posted), A, 'the archived row is on the board too');
+  const twin = boot({}, { last: { thisWindowId: 1, sessions: [rowOf(B, 'Spike', 1)], ended: [], archivedEnded: [Object.assign(rowOf(A, 'Spike', 1), { status: 'ended', live: false, archived: true })], limits: {}, usage: null } });
+  const t2 = claudeTab('Spike');
+  vscode.__tabGroups.push({ tabs: [t2], activeTab: t2 });
+  twin.provider.push();
+  assert.equal(lastActive(twin.posted), undefined, 'two rows with that title: none');
+});
+
+test('a page that asks for a snapshot while it shows a session is told when that tab closes during the wait (a failed group change asks again)', async () => {
+  const last = { thisWindowId: 1, sessions: [rowOf(A, 'Spike', 1)], ended: [], limits: {}, usage: null };
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const { provider, posted } = boot({ snapshot: async () => { await gate; return JSON.parse(JSON.stringify(last)); }, windowIdForExthost: () => 1, refreshUsageIfStale: () => null }, { last: JSON.parse(JSON.stringify(last)) });
+  provider.schedule = () => {};
+  const tab = claudeTab('Spike');
+  const group = { tabs: [tab], activeTab: tab };
+  vscode.__tabGroups.push(group);
+  provider.push();
+  assert.equal(lastActive(posted), A);
+  const asked = provider.onMessage({ type: 'refresh' });
+  group.tabs.length = 0;
+  group.activeTab = undefined;
+  vscode.__fireTabs();                         // its tab closes while the snapshot is read
+  release();
+  await asked;
+  assert.equal(lastActive(posted), null, 'the page no longer shows A as the session you are in');
+});
+
 test('the message goes only when the session changes, and again to a page that asks for a snapshot (it has just loaded)', async () => {
   const last = { thisWindowId: 1, sessions: [rowOf(A, 'Spike', 1)], ended: [], limits: {}, usage: null };
   const { provider, posted } = boot({ snapshot: async () => JSON.parse(JSON.stringify(last)), windowIdForExthost: () => 1, refreshUsageIfStale: () => null }, { last: JSON.parse(JSON.stringify(last)) });

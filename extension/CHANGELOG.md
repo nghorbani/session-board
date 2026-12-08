@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.14.1
+
+- Mute shows on the row beside Archive when you point at the row or focus it; on a muted row it is Unmute. It does what Mute in the row's menu does, on the rows whose menu offers it
+- Search reads titles only unless you ask for more: Enter searches every session on disk by title, and the transcript text only while the new content switch beside the search box is on (Alt+C in the box switches it). Turning the switch with a query in the box searches it again. The switch is off whenever the board loads. The results heading says what was read: "in titles", or "in titles and text"
+- Archive closes a running session's tab only when no other session of that window carries the same title; before, archiving a session started in a terminal could close the tab of another session with its title
+- The highlighted row follows you into the tab of a session archived in Claude Code, and drops its highlight when that tab closes while the board reloads after a failed group change
+- A session whose group file does not parse is in no group for a lock too, as the board shows it; before, a lock in its window section was refused
+- After a group change fails, the browser page fetches the board at once, as the side bar asks its window; a retry then sees what was written part way. An answer older than one already shown is dropped, and so is its failure: an old request that fails no longer puts the outage banner over a newer board
+- While a session is ending or archiving, Mute in its menu waits too, as Archive and End do
+- After Mute or Archive on a row, the window sections keep their order while the pointer stays on that row (3 s at most), so a second press lands on the same row and not on a session of another window that moved up; a section that appears meanwhile comes after them, this window's too
+- The tab close on Archive counts every session that could hold the tab: a running one with the same title in this window, an ended or archived one in any window, also the ones archived in Claude Code that the view leaves out (auto, running). When Claude Code's archive cannot be read, the tab stays open
+- A new group that was made but could not take its row: Enter in the name field that comes back puts the row in that group instead of failing on a second create; when the new name then fails, the field comes back with it
+
 ## 0.14.0
 
 - Every session is one line now. The actions that sat on the card (Steps, Details, Rename, Lock, Mute, Archive, End) are under ⋯ at the end of the row, which shows when you point at the row, and under a right-click on it; Shift+F10 opens the same menu on a focused row
