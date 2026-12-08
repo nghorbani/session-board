@@ -75,7 +75,12 @@ function serve(req, res) {
     return;
   }
   if (req.headers['x-board-token'] !== TOKEN) return json(res, 403, { error: 'forbidden' });
-  if (u.pathname === '/api/sessions') { fake.polls = (fake.polls || 0) + 1; return json(res, 200, fake.snapshot); }
+  if (u.pathname === '/api/sessions') {
+    fake.polls = (fake.polls || 0) + 1;
+    const body = fake.snapshot;                                // the board as it was when asked
+    const ms = fake.slowSnapshot ? fake.slowSnapshot() : 0;    // a test can make one answer come late
+    return ms ? setTimeout(() => json(res, 200, body), ms) : json(res, 200, body);
+  }
   if ((u.pathname === '/api/locks' || u.pathname === '/api/groups') && req.method === 'POST') {
     let text = '';
     req.on('data', (d) => { text += d; });
@@ -1976,6 +1981,28 @@ test('page: after Mute on a row the window sections keep their order while the p
   await page.close();
 });
 
+test('page: a window section that appears while the order is held comes after the held ones, so nothing moves under the pointer', opts, async () => {
+  const rows = (mutedA, withGamma) => [
+    row(A, 'Alpha waits for you, with a title long enough to reach the buttons', 'waiting', Object.assign({ muted: mutedA, activityAt: ago(1) }, win(1, 'alpha'))),
+    row(B, 'Beta waits for you, with a title long enough to reach the buttons', 'waiting', Object.assign({ pid: 200, activityAt: ago(2) }, win(2, 'beta'))),
+  ].concat(withGamma ? [
+    row(C, 'Gamma waits too', 'waiting', Object.assign({ pid: 300, activityAt: ago(3) }, win(4, 'gamma'))),
+    row(D, 'Gamma waits as well', 'waiting', Object.assign({ pid: 400, activityAt: ago(4) }, win(4, 'gamma'))),
+  ] : []);
+  const order = (x) => x.sections.map((sec) => sec.key).join();
+  fake.calls.length = 0;
+  fake.snapshot = snapshotOf(rows(false, false), { thisWindowId: 3 });
+  const page = await openPage();
+  await page.until((x) => order(x) === 'w1,w2', 'two window sections');
+  const at = await page.pointer(rowSel(A) + ' .bell', 'move');
+  await page.pressAt(at.x, at.y);
+  await page.until((x) => x.mutedRows.includes(A), 'muted at once');
+  fake.snapshot = snapshotOf(rows(true, true), { thisWindowId: 3 });   // a window opens with two waiting rows while the hold lasts
+  const s = await page.until((x) => x.sections.length === 3, 'the new section');
+  assert.equal(order(s), 'w1,w2,w4', 'the held sections keep their places; the new one, though it counts the most waiting rows, comes after them');
+  await page.close();
+});
+
 test('page: the bell on a row shows exactly where its menu offers Mute or Unmute: a running row, a muted one and a running row archived on the board have it, an ended row and a search row do not; a row asking Archive? has none', opts, async () => {
   fake.calls.length = 0;
   fake.snapshot = snapshotOf([
@@ -2244,6 +2271,83 @@ test('page: a create that put its row in the group but could not clear the row\'
   assert.deepEqual(groupsCalls()[1], { op: 'move', sessionId: B, group: made.id }, 'a move into the group it is in already: the store clears the old lock');
   fake.groups = groupsOk;
   fake.snapshot = snapshotOf(rows(null), { groups: [] });
+  await page.close();
+});
+
+test('page: a slow poll that answers after the snapshot a failed create asked for is dropped, so the group it made stays and Enter in the field finishes it', opts, async () => {
+  fake.calls.length = 0;
+  let made = null;
+  const rows = () => [row(A, 'Spike', 'idle'), row(B, 'Other', 'idle', { pid: 200 })];
+  fake.groups = (body) => {
+    if (body.op !== 'create') return groupsOk();
+    made = body;
+    fake.snapshot = snapshotOf(rows(), { groups: [grp(made.id, 'Triage', 0)] });   // its group file was written
+    return { status: 500, body: { ok: false, error: 'the group was made, but the session was not put in it: EACCES' } };
+  };
+  fake.snapshot = snapshotOf(rows(), { groups: [] });
+  const page = await openPage();
+  await page.until((x) => x.rows.length === 2, 'the rows');
+  await page.eval('POLL_MS = 60000; true');                  // the page's own poll as good as off
+  await sleep(400);
+  await page.act(B, 'groups');
+  await page.until((x) => x.menuItems[0] === 'back', 'the drill-in');
+  await page.pointer('#menu .mi[data-act="tonew"]', 'click', false);
+  await sleep(150);
+  await page.insert('Triage');
+  let slow = true;
+  fake.slowSnapshot = () => (slow ? ((slow = false), 1200) : 0);
+  await page.eval('askSnapshot(); true');                    // a poll on its way: it answers late, with the board before the create
+  await sleep(100);
+  await page.press('Enter');                                 // the create fails part way; the page asks for a snapshot, which answers at once
+  await page.until((x) => x.notice !== null, 'the failure part way');
+  await sleep(1600);                                         // the late answer is in by now
+  fake.slowSnapshot = null;
+  assert.equal((await page.sample()).sections.some((sec) => sec.key === 'g' + made.id && !sec.editing), true, 'the group stays on the page');
+  await page.press('Enter');
+  await page.until(() => groupsCalls().length === 2, 'the second request');
+  assert.deepEqual(groupsCalls()[1], { op: 'move', sessionId: B, group: made.id }, 'B goes into the group that was made; no second create');
+  fake.groups = groupsOk;
+  fake.snapshot = snapshotOf(rows(), { groups: [] });
+  await page.close();
+});
+
+test('page: a retry of a half made group under a new name renames it and moves the row; when the move fails again, the field comes back to try once more', opts, async () => {
+  fake.calls.length = 0;
+  let made = null;
+  let name = 'Triage';
+  const rows = () => [row(A, 'Spike', 'idle'), row(B, 'Other', 'idle', { pid: 200 })];
+  fake.groups = (body) => {
+    if (body.op === 'create') {
+      made = body;
+      fake.snapshot = snapshotOf(rows(), { groups: [grp(made.id, name, 0)] });
+      return { status: 500, body: { ok: false, error: 'the group was made, but the session was not put in it: EACCES' } };
+    }
+    if (body.op === 'rename') { name = body.name; fake.snapshot = snapshotOf(rows(), { groups: [grp(made.id, name, 0)] }); return groupsOk(); }
+    return { status: 500, body: { ok: false, error: 'EACCES: members' } };   // the move fails again
+  };
+  fake.snapshot = snapshotOf(rows(), { groups: [] });
+  const page = await openPage();
+  await page.until((x) => x.rows.length === 2, 'the rows');
+  await page.act(B, 'groups');
+  await page.until((x) => x.menuItems[0] === 'back', 'the drill-in');
+  await page.pointer('#menu .mi[data-act="tonew"]', 'click', false);
+  await sleep(150);
+  await page.insert('Triage');
+  await page.press('Enter');
+  await page.until((x) => x.notice !== null, 'the failure part way');
+  await page.until((x) => x.sections.some((sec) => sec.key === 'g' + made.id && !sec.editing), 'the group from the snapshot');
+  await sleep(300);
+  assert.equal(await page.eval('document.activeElement.className'), 'gname', 'the field is back');
+  await page.eval('document.activeElement.select(); true');
+  await page.insert('Triage 2');
+  await page.press('Enter');
+  await page.until(() => groupsCalls().length === 3, 'the move and the rename');
+  assert.deepEqual(groupsCalls().slice(1).map((c) => c.op).sort(), ['move', 'rename']);
+  await page.until((x) => x.notice !== null && /EACCES: members/.test(x.notice), 'the move failed');
+  await sleep(300);
+  assert.deepEqual(await page.eval('[document.activeElement.className, document.activeElement.value]'), ['gname', 'Triage 2'], 'the field is back, so the move can be tried again');
+  fake.groups = groupsOk;
+  fake.snapshot = snapshotOf(rows(), { groups: [] });
   await page.close();
 });
 

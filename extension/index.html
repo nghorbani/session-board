@@ -1943,13 +1943,14 @@ function commitEdit() {
   var bad = nameProblem(name);
   if (bad) { e.error = bad; e.focus = true; render(); return; }
   state.edit = null;
-  var seq;
+  var seq, moveSent = false;
   if (e.kind === 'new' && groupById(e.id)) {
     // an earlier Enter here made this group and then failed part way (its row not put in it, its old lock not cleared, or no
     // answer): finish that one, never make it twice. The move goes out even when the row shows in the group: the store clears the old lock
     if (e.assign) {
       seq = sendGroups({ op: 'move', sessionId: e.assign, group: e.id }, function (o) { o.member(e.assign, e.id); o.lock(e.assign, null, e.id); });
       state.editSent = { seq: seq, edit: Object.assign({}, e, { error: null }) };   // a failed move brings the field back again
+      moveSent = true;                                       // also when a new name goes out after it: the move is what may need another try
     }
     e = Object.assign({}, e, { kind: 'rename', assign: null });
   }
@@ -1970,7 +1971,7 @@ function commitEdit() {
     if (name === g.name) { render(); return; }
     seq = sendGroups({ op: 'rename', id: e.id, name: name }, function (o) { o.group(e.id, Object.assign({}, g, { name: name })); }, e.id);
   }
-  state.editSent = { seq: seq, edit: Object.assign({}, e, { error: null }) };
+  if (!moveSent) state.editSent = { seq: seq, edit: Object.assign({}, e, { error: null }) };
   render();
 }
 
@@ -2221,7 +2222,7 @@ function groupSessions(rows, thisWindowId, ended, archivedEnded) {
       if (a.thisWindow !== b.thisWindow) return a.thisWindow ? -1 : 1;
       if ((a.key === 'none') !== (b.key === 'none')) return a.key === 'none' ? 1 : -1;
       var ia = held ? held.indexOf(a.key) : -1, ib = held ? held.indexOf(b.key) : -1;
-      if (ia >= 0 && ib >= 0) return ia - ib;                // held after a press on a row (holdOrder)
+      if (ia >= 0 || ib >= 0) return ia < 0 ? 1 : ib < 0 ? -1 : ia - ib;   // held after a press on a row (holdOrder); a new one after them
       return (b.waiting - a.waiting) || (b.unseen - a.unseen) || a.label.localeCompare(b.label);
     });
   archived.sort(byNewest);
@@ -2728,10 +2729,13 @@ if (vsapi) {
   });
   send({ type: 'refresh' });
 } else {
-  var pollTimer = null;
+  var pollTimer = null, pollSent = 0, pollShown = 0;
   var poll = function () {                                   // one timer, also when a snapshot was asked for out of turn
     clearTimeout(pollTimer);
+    var mine = ++pollSent;
     api('GET', '/api/sessions').then(function (res) {
+      if (mine < pollShown) return;                          // a newer answer is on the page already: this older one would undo it
+      pollShown = mine;
       if (res.ok) onSnapshot(res.body);
       else { var b = document.getElementById('banner'); b.className = 'banner show'; b.textContent = (res.body && res.body.error) || ('server error ' + res.status); }
     }).catch(function () { var b = document.getElementById('banner'); b.className = 'banner show'; b.textContent = 'Dashboard server is not responding. Is server.cjs still running?'; })

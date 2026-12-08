@@ -192,6 +192,9 @@ test('claudeArchivedRows: the sessions Claude Code archived in the open windows\
     assert.ok(e, JSON.stringify(ids(rows)));
     assert.deepEqual([e.archivedBy, e.window.id], ['claude-code', 1]);
     assert.equal(ids(rows).includes(A), false, 'an ended session that is not archived is not among them');
+    fs.rmSync(db, { force: true });
+    fs.writeFileSync(db, 'not a database');
+    assert.equal(core.claudeArchivedRows(live), null, 'an archive that cannot be read now: not known, so the guard keeps the tab');
   } finally { fs.rmSync(db, { force: true }); }
 });
 

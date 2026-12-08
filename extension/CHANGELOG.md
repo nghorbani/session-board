@@ -7,10 +7,10 @@
 - Archive closes a running session's tab only when no other session of that window carries the same title; before, archiving a session started in a terminal could close the tab of another session with its title
 - The highlighted row follows you into the tab of a session archived in Claude Code, and drops its highlight when that tab closes while the board reloads after a failed group change
 - A session whose group file does not parse is in no group for a lock too, as the board shows it; before, a lock in its window section was refused
-- After a group change fails, the browser page fetches the board at once, as the side bar asks its window; a retry then sees what was written part way
+- After a group change fails, the browser page fetches the board at once, as the side bar asks its window; a retry then sees what was written part way. An answer older than one already shown is dropped
 - While a session is ending or archiving, Mute in its menu waits too, as Archive and End do
-- After Mute or Archive on a row, the window sections keep their order while the pointer stays on that row (3 s at most), so a second press lands on the same row and not on a session of another window that moved up
-- The tab close on Archive also counts the sessions archived in Claude Code that the view leaves out (auto, running): their tabs can still be open
+- After Mute or Archive on a row, the window sections keep their order while the pointer stays on that row (3 s at most), so a second press lands on the same row and not on a session of another window that moved up; a window that opens meanwhile comes after them
+- The tab close on Archive counts every session that could hold the tab: a running one with the same title in this window, an ended or archived one in any window, also the ones archived in Claude Code that the view leaves out (auto, running). When Claude Code's archive cannot be read, the tab stays open
 - A new group that was made but could not take its row: Enter in the name field that comes back puts the row in that group instead of failing on a second create
 
 ## 0.14.0

@@ -189,23 +189,31 @@ class BoardProvider {
    * Whether this window may close the Claude Code tab of an archived session's row. A running
    * session's tab is only in its own window. An ended one's can be open in any window (its row
    * names the window that owns its folder, not the one holding its tab), so it is closed here.
-   * Either way not when another session of this window carries the same title: the one tab may be
-   * the other one's (a session started in a terminal has no tab of its own). That includes the
-   * sessions archived in Claude Code that the view leaves out: their tabs can still be open.
+   * Either way not when another session carries the same title: the one tab may be the other one's
+   * (a session started in a terminal has no tab of its own). A running one counts in this window
+   * only; an ended or archived one in any window, the archived ones the view leaves out included.
+   * When those cannot be read, the tab stays. `memo` lets one poll read them once.
    */
-  mayCloseTabOf(row, snap) {
+  mayCloseTabOf(row, snap, memo) {
     if (!row || !row.title) return false;
     if (row.status !== 'ended' && row.live !== false && !this.isMine(row)) return false;
     const want = claudeTabTitle(row.title);
-    const sameTitle = (r) => r.sessionId !== row.sessionId && r.title && this.isMine(r) && claudeTabTitle(r.title) === want;
+    const sameTitle = (r) => r.sessionId !== row.sessionId && r.title && claudeTabTitle(r.title) === want
+      && (r.status === 'ended' || r.live === false || this.isMine(r));
     const s = snap || this.last;
     if (rowsIn(s).some(sameTitle)) return false;
-    let archived;
-    try { archived = core.claudeArchivedRows(new Set(((s && s.sessions) || []).map((r) => r.sessionId))); } catch (e) {
-      this.log.warn('archive ' + row.sessionId + ': the sessions archived in Claude Code could not be read, its tab is left open: ' + String((e && e.message) || e));
+    const m = memo || {};
+    if (!('archived' in m)) {
+      try { m.archived = core.claudeArchivedRows(new Set(((s && s.sessions) || []).map((r) => r.sessionId))); } catch (e) {
+        m.archived = null;
+        m.error = String((e && e.message) || e);
+      }
+    }
+    if (!m.archived) {
+      this.log.warn('archive ' + row.sessionId + ': the sessions archived in Claude Code could not be read, so its tab is left open' + (m.error ? ': ' + m.error : ''));
       return false;
     }
-    return !archived.some(sameTitle);
+    return !m.archived.some(sameTitle);
   }
 
   /** Tell the page when the session you are in changes; a page starts with none, and one that asks for a snapshot is told again. */
@@ -1027,10 +1035,11 @@ class BoardProvider {
     const before = this.archivedSeen;
     this.archivedSeen = ids;
     if (!before) return;
+    const memo = {};                                       // the archived sessions are read once for this poll
     for (const id of ids) {
       if (before.has(id)) continue;
       const row = rowIn(prev, id) || rowIn(snap, id);
-      if (this.mayCloseTabOf(row, snap)) this.closeClaudeTab(id, row.title).catch(() => { /* logged inside */ });
+      if (this.mayCloseTabOf(row, snap, memo)) this.closeClaudeTab(id, row.title).catch(() => { /* logged inside */ });
     }
   }
 

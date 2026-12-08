@@ -296,9 +296,10 @@ real `claude` call; new page behaviour gets a scripted snapshot in the page suit
   newly archived session by the title from the snapshot before; its first poll and a failed
   read only keep note. `mayCloseTabOf()` decides which window may close: a running session's
   tab only in its own window (its process's); an ended session's in any window that holds it.
-  Either way not when another session of that window carries the same title, counting the
-  sessions archived in Claude Code that the view leaves out: `claudeArchivedRows()` (core.cjs)
-  lists them only when a tab is about to close.
+  Either way not when another session carries the same title: a running one of this window, an
+  ended or archived one of any window, counting the archived sessions the view leaves out.
+  `claudeArchivedRows()` (core.cjs) lists those only when a tab is about to close, once per poll;
+  it answers null while Claude Code's archive cannot be read, and the tab then stays.
 - **Archive**: ⤓ is `endSession(id, { archive: true })`. `applyArchive()` records the id
   when the outcome is `ended`, `gone` or `unknown` (all "not running") as one marker file
   `%LOCALAPPDATA%\SessionBoard\archived\<id>.json` (no shared list, so windows and the
