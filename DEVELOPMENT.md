@@ -421,7 +421,8 @@ real `claude` call; new page behaviour gets a scripted snapshot in the page suit
   (`thisWindowId`, set by the host from `windowIdForExthost(process.pid)`), then by waiting
   and unseen rows and label. A press on a row's own Mute or Archive changes those counts, so
   `holdOrder()` keeps the order last drawn while the pointer stays on that row, 3 s at most: a
-  second press lands on the same row. A section's label is the workspace name the board in that
+  second press lands on the same row. A section that appears meanwhile, this window's too, comes
+  after the held ones. A section's label is the workspace name the board in that
   window writes into its heartbeat (`writeHeartbeat(pid, id, vscode.workspace.name, focused)`,
   read back with `heartbeatNames()`), else the most common folder name of its sessions. The
   bell writes `%LOCALAPPDATA%\SessionBoard\muted\<id>.json` (`muteSession()`; existence is the
@@ -530,7 +531,8 @@ real `claude` call; new page behaviour gets a scripted snapshot in the page suit
   or `POST /api/groups` on the lock queue. `settleOverlays()` is the one lifecycle of the three:
   ok marks the entries, a snapshot that agrees ends them; not ok drops them, says why under the
   group's head and in the notice, asks for a snapshot, and brings a refused name back into its
-  field. The name field lives in `state.edit` and every key writes its text and selection
+  field (`state.editSent` holds every `seq` of one Enter: the `move` and the `rename` of a create
+  that is tried again). The name field lives in `state.edit` and every key writes its text and selection
   there, so a poll's render draws it back. Two windows that change one group at the same
   moment settle on the last write; a 0.13.0 window ignores groups and shows grouped rows in
   their window sections, and its `move` rewrites a group lock as a window lock: run one build

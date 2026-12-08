@@ -421,7 +421,7 @@ var state = {
   pendingGroups: Object.create(null),       // groupId -> { value (def, null: deleted), seq, until, waiting, acked }, as pendingLocks
   pendingMembers: Object.create(null),      // sessionId -> { value (groupId, null: none), seq, until, waiting, acked }
   edit: null,                               // the group name field: { kind: 'new'|'rename', id, draft, selStart, selEnd, focus, assign, error }
-  editSent: null,                           // { seq, edit } of the last name sent, so a refusal can bring the text back
+  editSent: null,                           // { seqs, edit } of the last name sent, so a refusal of any of its requests can bring the text back
   groupErrors: Object.create(null),         // groupId -> { text, until }: a failed group change, under its head
   groupConfirm: null,                       // { id, until, held } while Delete? asks
   groupOfSeq: Object.create(null),          // seq -> groupId of a group request, for the line under its head
@@ -1900,8 +1900,11 @@ function onGroupsResult(r) {
   settleOverlays(r);
   var gid = state.groupOfSeq[r.seq];
   delete state.groupOfSeq[r.seq];
-  var sent = state.editSent && state.editSent.seq === r.seq ? state.editSent : null;
-  if (sent) state.editSent = null;
+  var sent = state.editSent && state.editSent.seqs.indexOf(r.seq) >= 0 ? state.editSent : null;
+  if (sent) {
+    sent.seqs.splice(sent.seqs.indexOf(r.seq), 1);
+    if (!r.ok || !sent.seqs.length) state.editSent = null;   // a failure brings the field back; else it ends with the last answer
+  }
   if (r.ok) return;
   if (sent && !state.edit) state.edit = Object.assign({}, sent.edit, { error: r.message || 'refused', focus: true });   // the text comes back with the reason
   if (gid) state.groupErrors[gid] = { text: r.message || 'failed', until: Date.now() + 6000 };
@@ -1943,14 +1946,13 @@ function commitEdit() {
   var bad = nameProblem(name);
   if (bad) { e.error = bad; e.focus = true; render(); return; }
   state.edit = null;
-  var seq, moveSent = false;
+  var seq, moveEdit = null;
   if (e.kind === 'new' && groupById(e.id)) {
     // an earlier Enter here made this group and then failed part way (its row not put in it, its old lock not cleared, or no
     // answer): finish that one, never make it twice. The move goes out even when the row shows in the group: the store clears the old lock
     if (e.assign) {
       seq = sendGroups({ op: 'move', sessionId: e.assign, group: e.id }, function (o) { o.member(e.assign, e.id); o.lock(e.assign, null, e.id); });
-      state.editSent = { seq: seq, edit: Object.assign({}, e, { error: null }) };   // a failed move brings the field back again
-      moveSent = true;                                       // also when a new name goes out after it: the move is what may need another try
+      moveEdit = state.editSent = { seqs: [seq], edit: Object.assign({}, e, { error: null }) };   // a failed move brings the field back again
     }
     e = Object.assign({}, e, { kind: 'rename', assign: null });
   }
@@ -1971,7 +1973,8 @@ function commitEdit() {
     if (name === g.name) { render(); return; }
     seq = sendGroups({ op: 'rename', id: e.id, name: name }, function (o) { o.group(e.id, Object.assign({}, g, { name: name })); }, e.id);
   }
-  if (!moveSent) state.editSent = { seq: seq, edit: Object.assign({}, e, { error: null }) };
+  if (moveEdit) moveEdit.seqs.push(seq);                    // the new name too: either failure brings back the field, which tries both again
+  else state.editSent = { seqs: [seq], edit: Object.assign({}, e, { error: null }) };
   render();
 }
 
@@ -2219,10 +2222,10 @@ function groupSessions(rows, thisWindowId, ended, archivedEnded) {
   var sections = Object.keys(byKey).filter(function (k) { return k.charAt(0) !== 'g'; }).map(function (k) { return finish(byKey[k]); })
     .filter(function (sec) { return sec.shown.length || sec.archived.length; })
     .sort(function (a, b) {
+      var ia = held ? held.indexOf(a.key) : -1, ib = held ? held.indexOf(b.key) : -1;
+      if (ia >= 0 || ib >= 0) return ia < 0 ? 1 : ib < 0 ? -1 : ia - ib;   // held after a press on a row (holdOrder); a new one after them, this window's too
       if (a.thisWindow !== b.thisWindow) return a.thisWindow ? -1 : 1;
       if ((a.key === 'none') !== (b.key === 'none')) return a.key === 'none' ? 1 : -1;
-      var ia = held ? held.indexOf(a.key) : -1, ib = held ? held.indexOf(b.key) : -1;
-      if (ia >= 0 || ib >= 0) return ia < 0 ? 1 : ib < 0 ? -1 : ia - ib;   // held after a press on a row (holdOrder); a new one after them
       return (b.waiting - a.waiting) || (b.unseen - a.unseen) || a.label.localeCompare(b.label);
     });
   archived.sort(byNewest);
@@ -2738,7 +2741,11 @@ if (vsapi) {
       pollShown = mine;
       if (res.ok) onSnapshot(res.body);
       else { var b = document.getElementById('banner'); b.className = 'banner show'; b.textContent = (res.body && res.body.error) || ('server error ' + res.status); }
-    }).catch(function () { var b = document.getElementById('banner'); b.className = 'banner show'; b.textContent = 'Dashboard server is not responding. Is server.cjs still running?'; })
+    }).catch(function () {
+      if (mine < pollShown) return;                          // a newer answer is on the page: this one failing says nothing about it
+      pollShown = mine;
+      var b = document.getElementById('banner'); b.className = 'banner show'; b.textContent = 'Dashboard server is not responding. Is server.cjs still running?';
+    })
       .then(function () { clearTimeout(pollTimer); pollTimer = setTimeout(poll, POLL_MS); });
   };
   askSnapshot = poll;
