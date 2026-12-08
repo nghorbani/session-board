@@ -295,8 +295,10 @@ real `claude` call; new page behaviour gets a scripted snapshot in the page suit
   compares `readArchivedStrict()` with the set of its previous poll and closes the tab of each
   newly archived session by the title from the snapshot before; its first poll and a failed
   read only keep note. `mayCloseTabOf()` decides which window may close: a running session's
-  tab only in its own window (its process's); an ended session's in any window that holds it,
-  unless another session of that window carries the same title.
+  tab only in its own window (its process's); an ended session's in any window that holds it.
+  Either way not when another session of that window carries the same title, counting the
+  sessions archived in Claude Code that the view leaves out: `claudeArchivedRows()` (core.cjs)
+  lists them only when a tab is about to close.
 - **Archive**: ⤓ is `endSession(id, { archive: true })`. `applyArchive()` records the id
   when the outcome is `ended`, `gone` or `unknown` (all "not running") as one marker file
   `%LOCALAPPDATA%\SessionBoard\archived\<id>.json` (no shared list, so windows and the
@@ -416,12 +418,14 @@ real `claude` call; new page behaviour gets a scripted snapshot in the page suit
 - **Sections and Muted**: the page groups live rows with `groupSessions()` (index.html):
   one section per `window.id` (`Elsewhere` for rows without one), this window first
   (`thisWindowId`, set by the host from `windowIdForExthost(process.pid)`), then by waiting
-  and unseen rows and label. A section's label is the workspace name the board in that
+  and unseen rows and label. A press on a row's own Mute or Archive changes those counts, so
+  `holdOrder()` keeps the order last drawn while the pointer stays on that row, 3 s at most: a
+  second press lands on the same row. A section's label is the workspace name the board in that
   window writes into its heartbeat (`writeHeartbeat(pid, id, vscode.workspace.name, focused)`,
   read back with `heartbeatNames()`), else the most common folder name of its sessions. The
   bell writes `%LOCALAPPDATA%\SessionBoard\muted\<id>.json` (`muteSession()`; existence is the
   flag, the content is never parsed, so a half-written file seen by another window is never
-  deleted); the struck bell unlinks it. `readMuted()` first renames any 0.10.0 marker from
+  deleted); Unmute unlinks it. `readMuted()` first renames any 0.10.0 marker from
   `blinded\` into `muted\` (one atomic rename each, so a racing window cannot bring back a mute
   removed meanwhile). `snapshot()` sets `muted` on every row and drops a marker whose session is
   neither live nor has a transcript under either root (`pruneDead()`), so a mute lasts as long

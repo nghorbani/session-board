@@ -190,13 +190,22 @@ class BoardProvider {
    * session's tab is only in its own window. An ended one's can be open in any window (its row
    * names the window that owns its folder, not the one holding its tab), so it is closed here.
    * Either way not when another session of this window carries the same title: the one tab may be
-   * the other one's (a session started in a terminal has no tab of its own).
+   * the other one's (a session started in a terminal has no tab of its own). That includes the
+   * sessions archived in Claude Code that the view leaves out: their tabs can still be open.
    */
   mayCloseTabOf(row, snap) {
     if (!row || !row.title) return false;
     if (row.status !== 'ended' && row.live !== false && !this.isMine(row)) return false;
     const want = claudeTabTitle(row.title);
-    return !rowsIn(snap || this.last).some((r) => r.sessionId !== row.sessionId && r.title && this.isMine(r) && claudeTabTitle(r.title) === want);
+    const sameTitle = (r) => r.sessionId !== row.sessionId && r.title && this.isMine(r) && claudeTabTitle(r.title) === want;
+    const s = snap || this.last;
+    if (rowsIn(s).some(sameTitle)) return false;
+    let archived;
+    try { archived = core.claudeArchivedRows(new Set(((s && s.sessions) || []).map((r) => r.sessionId))); } catch (e) {
+      this.log.warn('archive ' + row.sessionId + ': the sessions archived in Claude Code could not be read, its tab is left open: ' + String((e && e.message) || e));
+      return false;
+    }
+    return !archived.some(sameTitle);
   }
 
   /** Tell the page when the session you are in changes; a page starts with none, and one that asks for a snapshot is told again. */

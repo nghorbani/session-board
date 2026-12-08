@@ -169,6 +169,34 @@ test('a session\'s tab stays when a session of this window archived in Claude Co
   assert.deepEqual(vscode.__closedTabs, []);
 });
 
+test('a session\'s tab stays when a session archived in Claude Code carries its title though the view leaves that one out (auto): the guard asks for those at the close', async () => {
+  const twin = { sessionId: B, title: 'Spike', status: 'ended', live: false, archived: true, archivedBy: 'claude-code', window: W1 };
+  const asked = [];
+  const { provider } = boot({ endSession: async () => ({ ok: true, code: 'ended', archived: true }), claudeArchivedRows: (live) => { asked.push([...live]); return [twin]; } }, { last: lastWith('Spike') });
+  tabsOpen(claudeTab('Spike'));
+  await provider.endSession(A, false, true);
+  assert.deepEqual(vscode.__closedTabs, [], 'the one tab may be B\'s');
+  assert.deepEqual(asked, [[A]], 'asked once, with the running sessions');
+  const other = boot({ endSession: async () => ({ ok: true, code: 'ended', archived: true }), claudeArchivedRows: () => [Object.assign({}, twin, { title: 'Something else' })] }, { last: lastWith('Spike') });
+  const [spike] = tabsOpen(claudeTab('Spike'));
+  await other.provider.endSession(A, false, true);
+  assert.deepEqual(vscode.__closedTabs, [spike], 'an archived session with another title is no reason to keep it');
+});
+
+test('the poll: a session newly archived on the board keeps its tab when a session archived in Claude Code carries its title', async () => {
+  let archived = new Set();
+  const snap = () => ({ sessions: [{ sessionId: A, pid: 100, title: 'Spike', status: 'idle', window: W1, archived: false }], ended: [], order: { show: 'auto' }, limits: {}, usage: null });
+  const twin = { sessionId: B, title: 'Spike', status: 'ended', live: false, archived: true, archivedBy: 'claude-code', window: W1 };
+  const { provider } = boot(Object.assign({ snapshot: async () => snap(), readArchivedStrict: () => new Set(archived), claudeArchivedRows: () => [twin] }, quiet), { noSnapshot: true });
+  provider.stopped = false;
+  provider.schedule = () => {};
+  tabsOpen(claudeTab('Spike'));
+  await provider.refresh();
+  archived = new Set([A]);
+  await provider.refresh();
+  assert.deepEqual(vscode.__closedTabs, []);
+});
+
 test('the poll: an ended session archived elsewhere loses its tab in the window that holds it, whichever window its folder belongs to', async () => {
   let archived = new Set();
   const snap = () => ({ sessions: [], ended: archived.has(B) ? [] : [{ sessionId: B, title: 'Old run', status: 'ended', live: false, window: W2 }], order: { show: 'auto' }, limits: {}, usage: null });

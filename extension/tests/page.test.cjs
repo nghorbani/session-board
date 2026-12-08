@@ -877,7 +877,8 @@ test('page: typing filters running and ended rows and, after a pause, searches e
 });
 
 const enterIn = (page) => page.eval('document.getElementById("q").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); true');
-const altCIn = (page) => page.eval('document.getElementById("q").dispatchEvent(new KeyboardEvent("keydown", { key: "c", code: "KeyC", altKey: true, bubbles: true, cancelable: true })); true');
+// Alt+C in the box; answers whether the key went on (false: the board took it, so the box gets no character)
+const altCIn = (page) => page.eval('document.getElementById("q").dispatchEvent(new KeyboardEvent("keydown", { key: "c", code: "KeyC", altKey: true, bubbles: true, cancelable: true }))');
 
 test('page: the content toggle beside the search box lets a search read the text: off at load; on, it searches again with the text and Enter reads the text; Alt+C in the box turns it off and searches titles again', opts, async () => {
   fake.calls.length = 0;
@@ -908,7 +909,7 @@ test('page: the content toggle beside the search box lets a search read the text
   await enterIn(page);
   await page.until(() => searchCalls().length === 3, 'Enter');
   assert.deepEqual(searchCalls(), ['Parser:0', 'Parser:1', 'Parser:1'], 'on: the switch and Enter read the text');
-  await altCIn(page);
+  assert.equal(await altCIn(page), false, 'the board takes Alt+C, so nothing is typed into the box');
   await page.until(() => searchCalls().length === 4, 'Alt+C');
   assert.equal(await pressed(), 'false', 'Alt+C turns it off');
   await enterIn(page);
@@ -922,7 +923,6 @@ test('page: the content toggle beside the search box lets a search read the text
   while (!/ripgrep \(rg\) not found/.test(await page.eval('document.getElementById("l-results").textContent')) && Date.now() - t0 < 5000) await sleep(50);
   assert.match(await page.eval('document.getElementById("h-results").textContent'), /^Search results in titles \(/, 'without ripgrep only the titles were read, and the heading says that');
   fake.search = { rows: [] };
-  assert.equal(await page.eval('document.getElementById("q").value'), 'Parser', 'Alt+C typed nothing into the box');
   await page.close();
 });
 
@@ -1938,6 +1938,44 @@ test('page: Mute and Unmute stay under the pointer: a second press at the same s
   await page.close();
 });
 
+test('page: after Mute on a row the window sections keep their order while the pointer stays on that row, so a second press there is that row again and not a session of another window the counts would move up; they reorder once the pointer leaves, or after 3 s', opts, async () => {
+  const snap = (mutedA) => snapshotOf([
+    row(A, 'Alpha waits for you, with a title long enough to reach the buttons', 'waiting', Object.assign({ muted: mutedA, activityAt: ago(1) }, win(1, 'alpha'))),
+    row(B, 'Beta waits for you, with a title long enough to reach the buttons', 'waiting', Object.assign({ pid: 200, activityAt: ago(2) }, win(2, 'beta'))),
+  ], { thisWindowId: 3 });
+  const order = (x) => x.sections.map((sec) => sec.key);
+  fake.calls.length = 0;
+  fake.snapshot = snap(false);
+  let page = await openPage();
+  let s = await page.until((x) => x.sections.length === 2, 'two window sections');
+  assert.deepEqual(order(s), ['w1', 'w2'], 'one waiting row each: by name');
+  let at = await page.pointer(rowSel(A) + ' .bell', 'move');
+  await page.pressAt(at.x, at.y);
+  await page.until((x) => x.mutedRows.includes(A), 'muted at once');
+  await sleep(150);
+  assert.deepEqual(order(await page.sample()), ['w1', 'w2'], 'held while the pointer stays on the row, though alpha now counts no waiting row');
+  await page.pressAt(at.x, at.y);                            // the hand presses again where it was
+  await sleep(300);
+  assert.deepEqual(muteCalls(), ['/api/mute/' + A], 'the second press was the same row: beta was not muted');
+  fake.snapshot = snap(true);
+  await page.pointer('#q', 'move');                          // the pointer leaves the row
+  await page.until((x) => order(x).join() === 'w2,w1', 'beta first once the pointer left');
+  await page.close();
+
+  fake.calls.length = 0;                                     // the pointer stays: the hold ends after 3 s
+  fake.snapshot = snap(false);
+  page = await openPage();
+  await page.until((x) => x.sections.length === 2, 'two window sections');
+  at = await page.pointer(rowSel(A) + ' .bell', 'move');
+  await page.pressAt(at.x, at.y);
+  await page.until((x) => x.mutedRows.includes(A), 'muted at once');
+  fake.snapshot = snap(true);
+  const t0 = Date.now();
+  await page.until((x) => order(x).join() === 'w2,w1', 'beta first after the hold');
+  assert.ok(Date.now() - t0 >= 2500, 'not before about 3 s: ' + (Date.now() - t0) + ' ms');
+  await page.close();
+});
+
 test('page: the bell on a row shows exactly where its menu offers Mute or Unmute: a running row, a muted one and a running row archived on the board have it, an ended row and a search row do not; a row asking Archive? has none', opts, async () => {
   fake.calls.length = 0;
   fake.snapshot = snapshotOf([
@@ -2145,16 +2183,51 @@ test('page (the test helper): act refuses a menu item that does not show, since 
   await page.close();
 });
 
-test('page: a create that made the group but could not put its row in it brings the field back; Enter there puts the row in that group and makes no second one', opts, async () => {
+test('page: a create that made the group but could not put its row in it brings the field back; Enter there, even before the next poll, puts the row in that group and makes no second one', opts, async () => {
   fake.calls.length = 0;
   let made = null;
+  const rows = () => [row(A, 'Spike', 'idle'), row(B, 'Other', 'idle', { pid: 200 })];
   fake.groups = (body) => {
     if (body.op !== 'create') return groupsOk();
     made = body;
+    fake.snapshot = snapshotOf(rows(), { groups: [grp(made.id, 'Triage', 0)] });   // its group file was written
     return { status: 500, body: { ok: false, error: 'the group was made, but the session was not put in it: EACCES' } };
   };
-  const rows = () => [row(A, 'Spike', 'idle'), row(B, 'Other', 'idle', { pid: 200 })];
   fake.snapshot = snapshotOf(rows(), { groups: [] });
+  const page = await openPage();
+  await page.until((x) => x.rows.length === 2, 'the rows');
+  await page.eval('POLL_MS = 60000; true');                  // the page's own poll as good as off: only a snapshot it asks for can show the group
+  await sleep(400);
+  await page.act(B, 'groups');
+  await page.until((x) => x.menuItems[0] === 'back', 'the drill-in');
+  await page.pointer('#menu .mi[data-act="tonew"]', 'click', false);
+  await sleep(150);
+  await page.insert('Triage');
+  await page.press('Enter');
+  await page.until((x) => x.notice !== null, 'the failure part way');
+  await sleep(600);                                          // no poll in this time: the page asked for a snapshot itself
+  assert.deepEqual(await page.eval('[document.activeElement.className, document.activeElement.value]'), ['gname', 'Triage'], 'the field is back with its text');
+  await page.press('Enter');
+  await page.until(() => groupsCalls().length === 2, 'the second request');
+  assert.deepEqual(groupsCalls()[1], { op: 'move', sessionId: B, group: made.id }, 'B goes into the group that was made; no second create');
+  await page.until((x) => (x.sections.find((sec) => sec.key === 'g' + made.id) || { rows: [] }).rows.includes(B), 'B in Triage at once');
+  assert.equal((await page.sample()).sections.some((sec) => sec.editing), false, 'the field is gone');
+  fake.groups = groupsOk;
+  fake.snapshot = snapshotOf(rows(), { groups: [] });
+  await page.close();
+});
+
+test('page: a create that put its row in the group but could not clear the row\'s old lock: Enter in the field that comes back sends the move again, which clears it', opts, async () => {
+  fake.calls.length = 0;
+  let made = null;
+  const rows = (gid) => [row(A, 'Spike', 'idle'), row(B, 'Other', 'idle', Object.assign({ pid: 200 }, gid ? { groupId: gid } : {}))];
+  fake.groups = (body) => {
+    if (body.op !== 'create') return groupsOk();
+    made = body;
+    fake.snapshot = snapshotOf(rows(made.id), { groups: [grp(made.id, 'Triage', 0, { members: 1 })] });   // group and membership written
+    return { status: 500, body: { ok: false, error: 'the group was made and the session put in it, but its old lock was not cleared: EBUSY' } };
+  };
+  fake.snapshot = snapshotOf(rows(null), { groups: [] });
   const page = await openPage();
   await page.until((x) => x.rows.length === 2, 'the rows');
   await page.act(B, 'groups');
@@ -2164,16 +2237,25 @@ test('page: a create that made the group but could not put its row in it brings 
   await page.insert('Triage');
   await page.press('Enter');
   await page.until((x) => x.notice !== null, 'the failure part way');
-  fake.snapshot = snapshotOf(rows(), { groups: [grp(made.id, 'Triage', 0)] });   // its group file was written
-  await page.until((x) => x.sections.some((sec) => sec.label === 'Triage' && !sec.editing), 'the group from the snapshot');
-  assert.deepEqual(await page.eval('[document.activeElement.className, document.activeElement.value]'), ['gname', 'Triage'], 'the field is back with its text');
+  await page.until((x) => (x.sections.find((sec) => sec.key === 'g' + made.id) || { rows: [] }).rows.includes(B), 'B in the group, from the snapshot');
+  assert.equal(await page.eval('document.activeElement.className'), 'gname', 'the field is back');
   await page.press('Enter');
-  await page.until(() => groupsCalls().length === 2, 'the second request');
-  assert.deepEqual(groupsCalls()[1], { op: 'move', sessionId: B, group: made.id }, 'B goes into the group that was made; no second create');
-  await page.until((x) => (x.sections.find((sec) => sec.key === 'g' + made.id) || { rows: [] }).rows.includes(B), 'B in Triage at once');
-  assert.equal((await page.sample()).sections.some((sec) => sec.editing), false, 'the field is gone');
+  await page.until(() => groupsCalls().length === 2, 'the repair');
+  assert.deepEqual(groupsCalls()[1], { op: 'move', sessionId: B, group: made.id }, 'a move into the group it is in already: the store clears the old lock');
   fake.groups = groupsOk;
-  fake.snapshot = snapshotOf(rows(), { groups: [] });
+  fake.snapshot = snapshotOf(rows(null), { groups: [] });
+  await page.close();
+});
+
+test('page: while a session is ending, its menu offers Mute disabled, as Archive and End are and as the row hides its bell', opts, async () => {
+  fake.snapshot = snapshotOf([row(A, 'Spike', 'idle')]);
+  const page = await openPage();
+  await page.until((x) => x.rows.includes(A), 'the row');
+  await page.eval('(function () { state.pendingEnd[' + JSON.stringify(A) + '] = { kind: "pending", archive: false }; render(); return true; })()');
+  assert.equal(await page.eval('Boolean(document.querySelector(' + JSON.stringify(rowSel(A) + ' .bell') + '))'), false, 'the row hides its bell');
+  await page.openMenu(A);
+  const items = await page.eval('Array.prototype.map.call(document.querySelectorAll("#menu .mi[data-act=mute], #menu .mi[data-act=end]"), function (b) { return b.getAttribute("data-act") + ":" + (b.getAttribute("aria-disabled") === "true" || b.disabled === true); })');
+  assert.deepEqual(items, ['mute:true', 'end:true']);
   await page.close();
 });
 

@@ -1225,6 +1225,17 @@ function hiddenIdsFromBlob(value) {
   return ids;
 }
 
+/**
+ * The ended sessions Claude Code archived in the open windows' folders, whatever the board's view lists
+ * (auto and running leave them out). A tab of one can still be open, so the tab-close guard compares
+ * titles with these too. Read only when a tab is about to close; transcript facts are cached.
+ */
+function claudeArchivedRows(liveIds) {
+  const claude = readClaudeArchived();
+  if (!claude.ids || !claude.ids.size) return [];
+  return listedSessions(liveIds || new Set(), claude.ids, new Set(), { withArchived: true }).archived;
+}
+
 /** Claude Code's archived ids: { ids: Set, error: string|null, known: boolean }; known is false until one read succeeded. Never throws. */
 function readClaudeArchived() {
   const now = Date.now();
@@ -3178,6 +3189,7 @@ module.exports = {
   readShowMode,
   setShowMode,
   listedSessions,
+  claudeArchivedRows,
   projectFolderName,
   archivePast,
   CODE_USER_DIR,

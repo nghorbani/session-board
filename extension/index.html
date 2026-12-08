@@ -402,6 +402,8 @@ var state = {
   filter: '',                               // typed text, re-applied on every render
   search: null,                             // { requestId, query, content, pending, result }
   searchText: false,                        // the content switch: a search reads the transcripts' text only while it is on (off at every load)
+  shownOrder: [],                           // the window sections' keys in the order last drawn
+  orderHold: null,                          // { sid, keys, until }: a press on a row's own button keeps that order (holdOrder)
   pendingEnd: Object.create(null),          // sessionId -> { kind: 'confirming'|'pending'|'ended'|'error', archive, pid, until, message }
   prevWaiting: Object.create(null),
   prevUnseenAt: Object.create(null),        // sessionId -> the unseenAt last seen (the browser done Notification)
@@ -1414,6 +1416,7 @@ function onRowClick(ev) {
       openMenu(el, anchorOf(btn), ev.detail === 0);                          // Enter or Space on ⋯: the first item takes the focus
       return;
     }
+    if (btn.closest('.hov')) holdOrder(sid);
     runAction(act, sid, btn.getAttribute('data-copy'), btn.classList.contains('arch'));   // from Archive on the row, as from the menu, the focus goes to its confirm
     return;
   }
@@ -1493,9 +1496,11 @@ function menuItems(s, o) {
   if (o.board) items.push(slotOf(s) !== null
     ? { act: 'lock', label: 'Unlock', title: 'back into the order by time' }
     : { act: 'lock', label: 'Lock in place', title: 'this row keeps its place, the others sort around it' });
+  var pe = state.pendingEnd[sid];
+  var ending = Boolean(pe && pe.kind === 'pending');           // ending or archiving: its actions wait, as the row hides its buttons
   if (o.endable) {
     var pm = state.pendingMute[sid];
-    var busy = Boolean(pm && pm.until > Date.now());
+    var busy = ending || Boolean(pm && pm.until > Date.now());
     items.push(isMuted(s)
       ? { act: 'unmute', label: 'Unmute', disabled: busy, title: 'notify and count this session again' }
       : { act: 'mute', label: 'Mute', disabled: busy, title: 'no notifications and no count for this session' });
@@ -1504,8 +1509,6 @@ function menuItems(s, o) {
   if (o.ended && !s.archived) items.push({ act: 'archivepast', label: 'Archive', title: 'off the board, and the transcript moves to the board\'s archive, so Claude Code\'s list drops it too (Unarchive in the search brings it back)' });
   if (boardArchived(s)) items.push({ act: 'unarchive', label: 'Unarchive', title: 'bring the transcript back and show this session on the board again' });
   if (o.endable) {
-    var pe = state.pendingEnd[sid];
-    var ending = Boolean(pe && pe.kind === 'pending');
     if (!s.archived) items.push({ act: 'archive', label: 'Archive', danger: true, disabled: ending, title: 'end this session and everything it started, and keep it off the board' });
     items.push({ act: 'end', label: ending ? (pe.archive ? 'Archiving…' : 'Ending…') : 'End session', danger: true, disabled: ending, title: 'end this session and everything it started' });
   }
@@ -1890,6 +1893,9 @@ function settleOverlays(r) {
   groupsMemo = null;
 }
 
+/** A fresh snapshot now: the webview asks its host; the browser page takes one out of turn (set where its poll starts). */
+var askSnapshot = function () { send({ type: 'refresh' }); };
+
 function onGroupsResult(r) {
   settleOverlays(r);
   var gid = state.groupOfSeq[r.seq];
@@ -1901,7 +1907,7 @@ function onGroupsResult(r) {
   if (gid) state.groupErrors[gid] = { text: r.message || 'failed', until: Date.now() + 6000 };
   setTimeout(render, 6100);
   notice('group change failed: ' + (r.message || 'unknown'));
-  if (vsapi) send({ type: 'refresh' });
+  askSnapshot();                                            // what was written part way shows at once, so a retry finds it
   render();
 }
 
@@ -1939,8 +1945,12 @@ function commitEdit() {
   state.edit = null;
   var seq;
   if (e.kind === 'new' && groupById(e.id)) {
-    // an earlier Enter here made this group and then failed (its row not put in it, or no answer): finish that one, never make it twice
-    if (e.assign) moveToGroup(e.assign, e.id);
+    // an earlier Enter here made this group and then failed part way (its row not put in it, its old lock not cleared, or no
+    // answer): finish that one, never make it twice. The move goes out even when the row shows in the group: the store clears the old lock
+    if (e.assign) {
+      seq = sendGroups({ op: 'move', sessionId: e.assign, group: e.id }, function (o) { o.member(e.assign, e.id); o.lock(e.assign, null, e.id); });
+      state.editSent = { seq: seq, edit: Object.assign({}, e, { error: null }) };   // a failed move brings the field back again
+    }
     e = Object.assign({}, e, { kind: 'rename', assign: null });
   }
   if (e.kind === 'new') {
@@ -2204,16 +2214,42 @@ function groupSessions(rows, thisWindowId, ended, archivedEnded) {
     return sec;
   };
   var groupSecs = groups.map(function (g) { return finish(byKey['g' + g.id]); });   // every group, also an empty one: it can take a drop
+  var held = heldOrder();
   var sections = Object.keys(byKey).filter(function (k) { return k.charAt(0) !== 'g'; }).map(function (k) { return finish(byKey[k]); })
     .filter(function (sec) { return sec.shown.length || sec.archived.length; })
     .sort(function (a, b) {
       if (a.thisWindow !== b.thisWindow) return a.thisWindow ? -1 : 1;
       if ((a.key === 'none') !== (b.key === 'none')) return a.key === 'none' ? 1 : -1;
+      var ia = held ? held.indexOf(a.key) : -1, ib = held ? held.indexOf(b.key) : -1;
+      if (ia >= 0 && ib >= 0) return ia - ib;                // held after a press on a row (holdOrder)
       return (b.waiting - a.waiting) || (b.unseen - a.unseen) || a.label.localeCompare(b.label);
     });
   archived.sort(byNewest);
   return { groups: groupSecs, sections: sections, all: groupSecs.concat(sections), archived: archived };
 }
+
+/*
+ * A press on a row's own button (Mute, Archive) can change the counts the window sections sort by, and
+ * the row under the pointer would then belong to another window. While the pointer stays on that row,
+ * or for ORDER_HOLD_MS, the sections keep the order they had, so a second press lands on the same row.
+ */
+var ORDER_HOLD_MS = 3000;
+function holdOrder(sid) {
+  var hold = { sid: sid, keys: state.shownOrder.slice(), until: Date.now() + ORDER_HOLD_MS };
+  state.orderHold = hold;
+  setTimeout(function () { if (state.orderHold === hold) { state.orderHold = null; render(); } }, ORDER_HOLD_MS + 20);
+}
+function heldOrder() { var h = state.orderHold; return h && h.until > Date.now() ? h.keys : null; }
+document.addEventListener('mouseover', function (ev) {
+  var h = state.orderHold;
+  if (!h) return;
+  // what is under the pointer now: a render that swaps the rows sends a mouseover for the bare list first
+  var at = document.elementFromPoint(ev.clientX, ev.clientY);
+  var r = at && at.closest ? at.closest('.row[data-session]') : null;
+  if (r && r.getAttribute('data-session') === h.sid) return;
+  state.orderHold = null;                                    // the pointer left the row it pressed: the counts decide again
+  render();
+});
 
 /** Fold state is memory only: a window section starts open. */
 function isFolded(key) { return Boolean(state.folded[key]); }
@@ -2369,6 +2405,7 @@ function render() {
   } else { fl.style.display = 'none'; fl.innerHTML = ''; }
 
   var g = groupSessions(all, data ? data.thisWindowId : null, ended, archivedEnded);
+  state.shownOrder = g.sections.map(function (sec) { return sec.key; });
   var onBoard = Object.create(null);                       // the search results skip what the sections already show
   g.all.forEach(function (sec) { sec.shown.concat(sec.archived).forEach(function (s) { onBoard[s.sessionId] = true; }); });
 
@@ -2691,13 +2728,17 @@ if (vsapi) {
   });
   send({ type: 'refresh' });
 } else {
-  (function poll() {
+  var pollTimer = null;
+  var poll = function () {                                   // one timer, also when a snapshot was asked for out of turn
+    clearTimeout(pollTimer);
     api('GET', '/api/sessions').then(function (res) {
       if (res.ok) onSnapshot(res.body);
       else { var b = document.getElementById('banner'); b.className = 'banner show'; b.textContent = (res.body && res.body.error) || ('server error ' + res.status); }
     }).catch(function () { var b = document.getElementById('banner'); b.className = 'banner show'; b.textContent = 'Dashboard server is not responding. Is server.cjs still running?'; })
-      .then(function () { setTimeout(poll, POLL_MS); });
-  })();
+      .then(function () { clearTimeout(pollTimer); pollTimer = setTimeout(poll, POLL_MS); });
+  };
+  askSnapshot = poll;
+  poll();
 }
 </script>
 </body>
