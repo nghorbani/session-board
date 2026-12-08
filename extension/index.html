@@ -229,8 +229,10 @@
   .row .sid.named .np { min-width: 0; overflow: hidden; text-overflow: ellipsis; }   /* the folder part gives way */
   .row .sid.named .ns { flex: none; }                                                   /* the two hex that tell the sessions of a folder apart stay */
   @container (max-width: 380px) { .row .sid.named { max-width: 74px; } }
-  /* the marks, the id and the time; Mute and Archive are laid over what lies left of them while the row is hovered or focused */
+  /* the id and the time; Mute and Archive are laid over what lies left of them (the marks, the end of the title) while the row is
+     hovered or focused. The marks stay outside, so the muted mark that comes and goes never moves the buttons from under the pointer */
   .row .tail { flex: none; position: relative; display: flex; align-items: center; gap: 6px; height: 24px; }
+  .row:hover .line:has(> .tail > .hov) > .mark, .row:focus-within .line:has(> .tail > .hov) > .mark, .row.menu-open .line:has(> .tail > .hov) > .mark { visibility: hidden; }
   .row .hov { position: absolute; right: calc(100% + 2px); top: 0; display: flex; gap: 2px; }
   .row .hov button {
     flex: none; width: 24px; height: 24px; padding: 0; margin: 0; opacity: 0;   /* not hidden: a render gives the focus back to it */
@@ -749,7 +751,7 @@ function nameHtml(n) {
  *   [grip on hover][light] title ............ [ctx%] [lock] [mute] cuvis-ai-8f  3m
  * The light's shape and colour carry the state; its label and the row's tooltip say it in words
  * and since when. The short name (else the first 8 characters of the id) copies on click. On
- * hover and on focus the time gives way to ⋯, and Mute and Archive show left of the marks; the
+ * hover and on focus the time gives way to ⋯, and Mute and Archive show left of the name, over the marks; the
  * menu (⋯, a right-click, Shift+F10) holds the actions. A confirm for End or Archive takes the
  * place of the name and the time.
  */
@@ -834,7 +836,7 @@ function rowHtml(s, limits, opts) {
     + '<span class="light ' + light + '" role="img" aria-label="' + esc(statusWords(s, light)) + '" title="' + esc(line) + '"></span>'
     + '<span class="' + h.cls + '">' + (opts.past ? markQuery(h.text, opts.query) : esc(h.text)) + '</span>'
     + (opts.tag ? '<span class="wtag" title="' + esc('VS Code window ' + opts.tag) + '">' + esc(opts.tag) + '</span>' : '')
-    + ctxNumber(s, limits, opts) + '<span class="tail">' + (bell || arch ? '<span class="hov">' + bell + arch + '</span>' : '') + marks + tail + '</span>'
+    + ctxNumber(s, limits, opts) + marks + '<span class="tail">' + (bell || arch ? '<span class="hov">' + bell + arch + '</span>' : '') + tail + '</span>'
     + '<span class="sr" id="' + esc(stId) + '">' + esc(line) + '</span>'
     + '</div>'
     + (pe && pe.kind === 'error' ? '<div class="rowerr">' + esc(pe.message || 'failed') + '</div>' : '')
@@ -1936,6 +1938,11 @@ function commitEdit() {
   if (bad) { e.error = bad; e.focus = true; render(); return; }
   state.edit = null;
   var seq;
+  if (e.kind === 'new' && groupById(e.id)) {
+    // an earlier Enter here made this group and then failed (its row not put in it, or no answer): finish that one, never make it twice
+    if (e.assign) moveToGroup(e.assign, e.id);
+    e = Object.assign({}, e, { kind: 'rename', assign: null });
+  }
   if (e.kind === 'new') {
     var order = groupsShown().reduce(function (m, g) { return Math.max(m, g.order + 1); }, 0);
     var def = { id: e.id, name: name, order: order, folded: false, members: e.assign ? 1 : 0 };
@@ -2370,7 +2377,8 @@ function render() {
   if (state.search) {
     gr.style.display = '';
     var r = state.search.result;
-    var head = 'Search results';
+    // name what the search reads: the titles, or the transcript text too (not when ripgrep is missing: then titles only)
+    var head = 'Search results in ' + (state.search.content && !(r && r.rgAvailable === false) ? 'titles and text' : 'titles');
     if (state.search.pending) head += ' · searching…';
     var extra = r ? r.rows.filter(function (x) { return !onBoard[x.sessionId]; }) : [];
     var above = r ? r.rows.length - extra.length : 0;

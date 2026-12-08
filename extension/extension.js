@@ -70,14 +70,13 @@ const USAGE_HIDDEN_MS = 15 * 60 * 1000;
 const CLAUDE_TAB_TITLE_MAX = 200;
 function claudeTabTitle(title) { return Array.from(String(title)).slice(0, CLAUDE_TAB_TITLE_MAX).join('').trimEnd(); }
 function isClaudeTab(tab) { return Boolean(tab && tab.input && typeof tab.input.viewType === 'string' && tab.input.viewType.includes('claudeVSCodePanel')); }
-/** A row of a snapshot by id: running, ended or archived and ended. */
+/** Every row of a snapshot: running, ended, and archived and ended. */
+function rowsIn(snap) {
+  return snap ? [...(snap.sessions || []), ...(snap.ended || []), ...(snap.archivedEnded || [])] : [];
+}
+/** A row of a snapshot by id. */
 function rowIn(snap, sessionId) {
-  if (!snap) return null;
-  for (const list of [snap.sessions, snap.ended, snap.archivedEnded]) {
-    const r = (list || []).find((s) => s.sessionId === sessionId);
-    if (r) return r;
-  }
-  return null;
+  return rowsIn(snap).find((s) => s.sessionId === sessionId) || null;
 }
 
 /** A file name for an export, from a session title: without the characters a file name
@@ -103,6 +102,7 @@ class BoardProvider {
     this.searchRequestId = null;
     this.accountError = null;  // the account probe failure last logged, so it is said once per change
     this.claudeArchiveError = null;   // same for the read of Claude Code's archive
+    this.postedActive = null;  // the session the page was last told you are in; undefined: not known what it shows
     // This lifetime of the extension host: its name goes into every heartbeat and into the record of
     // every session that runs in this window, so the next lifetime can tell which cards to keep.
     this.run = crypto.randomUUID();
@@ -175,8 +175,7 @@ class BoardProvider {
     if (isClaudeTab(tab)) this.activeTitle = String(tab.label).trimEnd();
     else if (this.activeTitle && !open.includes(this.activeTitle)) this.activeTitle = null;
     if (!this.activeTitle || open.filter((l) => l === this.activeTitle).length !== 1) return null;
-    const rows = [...(this.last.sessions || []), ...(this.last.ended || [])]
-      .filter((r) => this.isMine(r) && r.title && claudeTabTitle(r.title) === this.activeTitle);
+    const rows = rowsIn(this.last).filter((r) => this.isMine(r) && r.title && claudeTabTitle(r.title) === this.activeTitle);
     return rows.length === 1 ? rows[0].sessionId : null;
   }
 
@@ -189,23 +188,22 @@ class BoardProvider {
   /**
    * Whether this window may close the Claude Code tab of an archived session's row. A running
    * session's tab is only in its own window. An ended one's can be open in any window (its row
-   * names the window that owns its folder, not the one holding its tab), so it is closed here
-   * unless another session of this window carries the same title: that tab may be the other one's.
+   * names the window that owns its folder, not the one holding its tab), so it is closed here.
+   * Either way not when another session of this window carries the same title: the one tab may be
+   * the other one's (a session started in a terminal has no tab of its own).
    */
   mayCloseTabOf(row, snap) {
     if (!row || !row.title) return false;
-    if (row.status !== 'ended' && row.live !== false) return this.isMine(row);
+    if (row.status !== 'ended' && row.live !== false && !this.isMine(row)) return false;
     const want = claudeTabTitle(row.title);
-    const s = snap || this.last || {};
-    return ![...(s.sessions || []), ...(s.ended || [])]
-      .some((r) => r.sessionId !== row.sessionId && r.title && this.isMine(r) && claudeTabTitle(r.title) === want);
+    return !rowsIn(snap || this.last).some((r) => r.sessionId !== row.sessionId && r.title && this.isMine(r) && claudeTabTitle(r.title) === want);
   }
 
   /** Tell the page when the session you are in changes; a page starts with none, and one that asks for a snapshot is told again. */
   postActive() {
     let sessionId = null;
     try { sessionId = this.activeSessionId(); } catch (e) { this.log.warn('active tab: ' + String((e && e.message) || e)); }
-    if (sessionId === (this.postedActive || null)) return;
+    if (this.postedActive !== undefined && sessionId === this.postedActive) return;
     this.postedActive = sessionId;
     this.post({ type: 'activeSession', sessionId });
   }
@@ -216,7 +214,7 @@ class BoardProvider {
     try {
       // Every handler is awaited so a rejection lands in the catch below instead of escaping.
       switch (m.type) {
-        case 'refresh': this.postedActive = null; return await this.refresh();   // a page that asks has just loaded: it knows no active session
+        case 'refresh': this.postedActive = undefined; return await this.refresh();   // a page that asks has just loaded or failed a change: tell it the next answer, whatever it is
         case 'open': if (core.UUID_RE.test(sid)) return await this.openSession(sid); return;
         case 'copy': if (core.UUID_RE.test(sid)) return await this.copyResume(sid); return;   // a click that cannot open the session
         case 'copyText': return await this.copyText(m.text);

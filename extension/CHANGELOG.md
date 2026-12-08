@@ -3,7 +3,11 @@
 ## 0.14.1
 
 - Mute shows on the row beside Archive when you point at the row or focus it; on a muted row it is Unmute. It does what Mute in the row's menu does, on the rows whose menu offers it
-- Search reads titles only unless you ask for more: Enter searches every session on disk by title, and the transcript text only while the new content switch beside the search box is on (Alt+C in the box switches it). Turning the switch with a query in the box searches it again. The switch is off whenever the board loads
+- Search reads titles only unless you ask for more: Enter searches every session on disk by title, and the transcript text only while the new content switch beside the search box is on (Alt+C in the box switches it). Turning the switch with a query in the box searches it again. The switch is off whenever the board loads. The results heading says what was read: "in titles", or "in titles and text"
+- Archive closes a running session's tab only when no other session of that window carries the same title; before, archiving a session started in a terminal could close the tab of another session with its title
+- The highlighted row follows you into the tab of a session archived in Claude Code, and drops its highlight when that tab closes while the board reloads after a failed group change
+- A session whose group file cannot be read is in no group for a lock too, as the board shows it; before, a lock in its window section was refused
+- A new group that was made but could not take its row: Enter in the name field that comes back puts the row in that group instead of failing on a second create
 
 ## 0.14.0
 

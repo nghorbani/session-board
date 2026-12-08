@@ -311,12 +311,23 @@ test('snapshotGroups gives the sorted groups with their member counts and the ef
   assert.equal(snap.groupOf(S2), null);
 });
 
-test('effectiveGroupNow reads at write time; a groups folder that cannot be read is a retryable refusal', () => {
+test('a group file that does not parse is no group at write time either, as in the snapshot: its member may lock in its window section, and nothing moves into it', () => {
+  const f = fixture();
+  f.store.setGroups({ op: 'create', id: G1, name: 'One', order: 0, assign: S1 });
+  fs.writeFileSync(f.groupFile(G1), '{ not json');
+  assert.equal(f.store.snapshotGroups(new Set([S1]), new Map()).groupOf(S1), null, 'the board shows it ungrouped');
+  assert.equal(f.store.effectiveGroupNow(S1), null, 'and a lock within its window section is allowed');
+  assert.throws(() => f.store.setGroups({ op: 'move', sessionId: S2, group: G1 }), (e) => e.code === 'invalid' && /does not parse/.test(e.message));
+  assert.equal(fs.existsSync(f.memberFile(S2)), false, 'nothing written');
+  assert.equal(fs.existsSync(f.groupFile(G1)), true, 'the file is left as it is');
+});
+
+test('effectiveGroupNow reads at write time; a group file that cannot be read is a retryable refusal', () => {
   let fail = false;
   const fsx = Object.assign({}, fs, {
-    statSync: (p, ...rest) => {
+    readFileSync: (p, ...rest) => {
       if (fail && String(p).includes(path.sep + 'groups' + path.sep)) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' });
-      return fs.statSync(p, ...rest);
+      return fs.readFileSync(p, ...rest);
     },
   });
   const f = fixture({ fs: fsx });

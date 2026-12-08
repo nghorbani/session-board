@@ -192,15 +192,11 @@ function createGroupsStore(deps) {
     return { groups, groupOf, groupsOk: g.ok, membersOk: m.ok };
   }
 
-  /** Whether a group file is there right now; a look that fails is a retryable refusal, never a guess. */
-  function groupExists(id) {
-    try { fs.statSync(groupFile(id)); return true; } catch (e) {
-      if (e && (e.code === 'ENOENT' || e.code === 'ENOTDIR')) return false;
-      throw retry('the groups folder cannot be read right now; try again');
-    }
-  }
-
-  /** The effective group of one session at write time (for setLocks' `within` check and for moves). */
+  /**
+   * The effective group of one session at write time (for setLocks' `within` check), by the
+   * snapshot's rule: the group its member file names when that group's file is there and parses.
+   * A file that cannot be read now is a retryable refusal, never a guess.
+   */
   function effectiveGroupNow(sessionId) {
     const id = checkSessionId(sessionId);
     const r = readRecord(memberFile(id));
@@ -209,7 +205,10 @@ function createGroupsStore(deps) {
     const rec = r.rec;
     if (!isObject(rec) || typeof rec.group !== 'string' || !UUID_RE.test(rec.group)) return null;
     const group = rec.group.toLowerCase();
-    return groupExists(group) ? group : null;
+    const g = readRecord(groupFile(group));
+    if (!g) return null;
+    if (g.failed) throw retry('the groups folder cannot be read right now; try again');
+    return groupFrom(group, g.rec) ? group : null;
   }
 
   function readGroupForWrite(id) {
@@ -300,7 +299,7 @@ function createGroupsStore(deps) {
     const group = req.group == null ? null : checkGroupId(req.group);
     const lock = checkLock(req.lock);
     if (lock) checkLocks({ set: { [sessionId]: lock.slot }, ...(lock.move ? { move: lock.move } : {}), within: group });
-    if (group && !groupExists(group)) throw invalid('no such group (deleted in another window?)');
+    if (group) readGroupForWrite(group);   // there and parses, or refused (retryable when it cannot be read now)
     if (group) writeJsonAtomic(fs, memberFile(sessionId), { group, at: now() });
     else {
       try { fs.unlinkSync(memberFile(sessionId)); } catch (e) { if (!e || e.code !== 'ENOENT') throw e; }

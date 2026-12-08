@@ -25,49 +25,61 @@ shows background agents only, not the sessions you talk to.
   what it is waiting for. The ended sessions Claude Code still lists for that folder sit in
   the same list until you archive them. A switch narrows the list to the running ones. The
   activity-bar badge counts the waiting ones.
+- **One line per session, its actions a click away.** A row is a light for its state, the
+  title, the short name or id and the time. Steps, Details, Rename, Move to group, Lock, Mute,
+  Archive and End are under ⋯ at the end of the row or a right-click on it.
+- **Groups of your own.** + group makes a group, and Move to group in a row's menu or a drag by
+  the row's grip puts sessions from any window in it. Groups come first, above the window
+  sections, and every window shows the same ones.
 - **Told when it matters.** A toast says when a session starts waiting and when one finishes
   its answer. When no VS Code window has focus, one Windows notification says it instead, and
   a click on it opens the session.
 - **Unseen answers stand out.** A session whose answer ended while the board was running
   shows as unseen and counts on its heading until you open it or send it a new prompt.
-- **Mute what can wait.** The bell on a row mutes a session: it stays where it is, but raises
-  no toast or notification and counts nowhere, even while it waits. The struck bell unmutes it.
+- **Mute what can wait.** Mute shows on a row beside Archive when you point at it, and in its
+  menu. A muted session stays where it is, but raises no toast or notification and counts
+  nowhere, even while it waits; a struck bell marks it, and Unmute in the same places turns it
+  back on.
 - **One click to the session.** A row opens its session where you keep Claude Code, sidebar
   or editor tab, and brings the right VS Code window to the front.
-- **Context at a glance.** Each row shows how much of the context window the session has
-  used, amber and red near the limit.
+- **Context at a glance.** A row shows how much of the context window the session has used
+  once it nears the limit, in amber and then red; Details has the full count.
 - **Your usage limits.** The 5-hour and 7-day windows sit at the top of the view with the time
   each one resets, next to the account the CLI is signed in with.
 - **A title that follows the work, shared with Claude Code.** Claude Code titles a session
-  from its first question; ✎ suggests a new one from the recent prompts and the last answer
-  (one short haiku call) and you confirm or edit it. The title is Claude Code's own, so its
-  sidebar and `claude --resume` show it too, and a rename in Claude Code shows on the board.
-- **Ids you can copy.** Each row shows its agent name and "Session f8005c0d"; a click on
-  either copies it (the full id for the session). ⓘ folds out the start time, process and
-  transcript path, each copied by a click, and search finds a session by its id.
+  from its first question; Rename… in a row's menu suggests a new one from the recent prompts
+  and the last answer (one short haiku call) and you confirm or edit it. The title is Claude
+  Code's own, so its sidebar and `claude --resume` show it too, and a rename in Claude Code
+  shows on the board.
+- **Ids you can copy.** Each row ends with the short name Claude Code gives the session
+  (`cuvis-ai-8f`), or the first 8 characters of its id; a click copies it. Details in the
+  row's menu folds out the full id, the start time, process, window and transcript path, each
+  copied by a click, and search finds a session by its id.
 - **Claude Code's order, and locks.** The rows come in the order of Claude Code's own list:
-  working sessions on top, then by the last message. A lock on a card keeps it in place, and
-  a card you drag by its grip stays where you drop it.
+  working sessions on top, then by the last message. A lock on a row keeps it in place, and
+  a row you drag by its grip stays where you drop it.
 - **Auto, running or all.** A header switch shows what Claude Code's own list shows (auto, the
   default: running plus ended ones not archived), the running sessions, or the archived ones
   too.
 - **Back where you were after a restart.** A session ends with its window, so closing VS Code
-  or restarting its extensions ends every session in it. Their cards stay in that window's
+  or restarting its extensions ends every session in it. Their rows stay in that window's
   section, marked ended and in their places, also when the switch is on running: a click
-  resumes one, ⤓ puts it away.
-- **End a session.** ✕ ends a session and everything it started. Busy sessions ask twice.
-- **Archive a session.** ⤓ ends it the same way and keeps it off the board. It also moves
-  the transcript out of Claude Code's project folder, so Claude Code's own session list drops
-  it too. It comes back on its own only when it needs you; "Show N archived" lists the rest,
-  and ⤒ or a click brings one back, transcript first. Sessions you archive in Claude Code's
-  sidebar are put away on the board as well (read from VS Code's default profile).
+  resumes one, Archive puts it away.
+- **End a session.** End session in a row's menu ends it and everything it started; a
+  running session asks first.
+- **Archive a session.** Archive, on the row when you point at it or in its menu, ends it the
+  same way, keeps it off the board and closes its Claude Code tab. It also moves the
+  transcript out of Claude Code's project folder, so Claude Code's own session list drops it
+  too. It comes back on its own only when it needs you; "Show N archived" lists the rest, and
+  Unarchive or a click brings one back, transcript first. Sessions you archive in Claude
+  Code's sidebar are put away on the board as well (read from VS Code's default profile).
 - **Find any session, ever.** Type to narrow the list and search every session on this
-  machine by title; press Enter to search by what was said too, and resume a past one in
-  place.
-- **Read how a session got there.** ≡ opens a session's story in a tab of its own: your
-  messages, the texts and short updates it printed between tool calls, every question as it
-  was asked with your answer, the plans, and what the tool calls did, one section per thing
-  you said. Search it, keep a note on any step, send a note back to the session, and export
+  machine by title. With the content switch beside the box on (Alt+C), Enter searches what was
+  said too. A past session resumes in place.
+- **Read how a session got there.** Steps in a row's menu opens a session's story in a tab of
+  its own: your messages, the texts and short updates it printed between tool calls, every
+  question as it was asked with your answer, the plans, and what the tool calls did, one
+  section per thing you said. Search it, keep a note on any step, send a note back to the session, and export
   the story as Markdown or PDF.
 
 ![Searching every session by title and content](extension/media/search.png)

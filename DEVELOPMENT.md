@@ -401,13 +401,16 @@ real `claude` call; new page behaviour gets a scripted snapshot in the page suit
   `show.json` as `{ show, v: 2 }` (`setShowMode()`), with `open` stored for auto: that is the
   format boards of 0.11.3 and 0.12.0 read and write, so a window still on one of them shares
   the switch with a newer window in both directions. A file without `v` is from 0.11.2, whose
-  "all" reads as auto. ⤓ on an ended row is `archivePast()`: the archive marker, then
+  "all" reads as auto. Archive on an ended row is `archivePast()`: the archive marker, then
   `stowTranscript()`. Typing in the search box filters the sections and, after 400 ms without a
-  key, runs the title search (`startSearch(false)`); Enter runs `startSearch(state.searchText)`: titles,
-  and content only while the content switch (`#qText`, Alt+C in the box) is on. The switch is page
-  state, off at every load; `setSearchText()` searches the query in the box again when it turns.
-- **Ids copy on click**: the agent name and "Session <8>" on a row, and every value in the
-  details line (ⓘ), are `copyval` buttons; the page sends `copyText` to the host or uses
+  key, runs the title search (`startSearch(false)`); Enter runs `startSearch(state.searchText)`:
+  titles, and content only while the content switch (`#qText`, Alt+C in the box) is on. The
+  switch is page state, off at every load; `setSearchText()` searches the query in the box again
+  when it turns. The results heading names what was read: "in titles", or "in titles and text"
+  (titles only when ripgrep is missing).
+- **Ids copy on click**: the short name on a row (`shortName()`, else the first 8 characters of
+  the id), and every value in the details fold (Details in the row's menu, `detailsHtml()`),
+  are `copyval` buttons; the page sends `copyText` to the host or uses
   `navigator.clipboard` on the browser page. The resume command is copied only where a click
   cannot open the session (no mapped window, the browser page, a folder that is not open).
 - **Sections and Muted**: the page groups live rows with `groupSessions()` (index.html):
