@@ -80,6 +80,9 @@
     border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px;
   }
   .searchbar input[type=text]:focus { outline: none; border-color: var(--busy); }
+  .searchbar .qtoggle { flex: none; font-size: 11px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--dim); }
+  .searchbar .qtoggle:hover { color: var(--text); background: var(--panel-2); }
+  .searchbar .qtoggle[aria-pressed="true"] { color: var(--text); background: var(--panel-2); border-color: var(--busy); }
 
   .usage {
     display: none; margin-bottom: 12px; padding: 8px 12px; border-radius: 6px;
@@ -226,16 +229,18 @@
   .row .sid.named .np { min-width: 0; overflow: hidden; text-overflow: ellipsis; }   /* the folder part gives way */
   .row .sid.named .ns { flex: none; }                                                   /* the two hex that tell the sessions of a folder apart stay */
   @container (max-width: 380px) { .row .sid.named { max-width: 74px; } }
-  /* the marks, the id and the time; Archive is laid over what lies left of them while the row is hovered or focused */
+  /* the marks, the id and the time; Mute and Archive are laid over what lies left of them while the row is hovered or focused */
   .row .tail { flex: none; position: relative; display: flex; align-items: center; gap: 6px; height: 24px; }
-  .row .arch {
-    position: absolute; right: calc(100% + 2px); top: 0; width: 24px; height: 24px; padding: 0; margin: 0; opacity: 0;   /* not hidden: a render gives the focus back to it */
+  .row .hov { position: absolute; right: calc(100% + 2px); top: 0; display: flex; gap: 2px; }
+  .row .hov button {
+    flex: none; width: 24px; height: 24px; padding: 0; margin: 0; opacity: 0;   /* not hidden: a render gives the focus back to it */
     display: flex; align-items: center; justify-content: center; border: none; border-radius: 4px; color: var(--text);
     background-color: var(--bg); background-image: linear-gradient(var(--row-tint), var(--row-tint));   /* the row's own background, so the title does not show through */
   }
-  .row .arch svg { width: 14px; height: 14px; }
-  .row:hover .arch, .row:focus-within .arch, .row.menu-open .arch { opacity: 1; }
-  .row .arch:hover { background-image: linear-gradient(color-mix(in srgb, var(--text) 12%, transparent), color-mix(in srgb, var(--text) 12%, transparent)), linear-gradient(var(--row-tint), var(--row-tint)); }
+  .row .hov svg { width: 14px; height: 14px; }
+  .row:hover .hov button, .row:focus-within .hov button, .row.menu-open .hov button { opacity: 1; }
+  .row .hov button:hover { background-image: linear-gradient(color-mix(in srgb, var(--text) 12%, transparent), color-mix(in srgb, var(--text) 12%, transparent)), linear-gradient(var(--row-tint), var(--row-tint)); }
+  .row .hov button[aria-disabled="true"] { color: var(--dim); cursor: default; }
   .tm { flex: none; position: relative; width: 24px; height: 24px; display: flex; align-items: center; justify-content: flex-end; }
   .tm .age { font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .tm .age.note { position: absolute; right: 0; padding-left: 4px; background: var(--bg); color: var(--text); }
@@ -331,7 +336,8 @@
   <div class="usage" id="usage"></div>
 
   <div class="searchbar">
-    <input type="text" id="q" placeholder="Search…" title="Type to narrow the list. Enter searches every session on disk by title and content; Esc clears." autocomplete="off" spellcheck="false">
+    <input type="text" id="q" placeholder="Search…" title="Type to narrow the list. Enter searches every session on disk by title; with content on, by the text of its transcript too. Alt+C switches content; Esc clears." autocomplete="off" spellcheck="false">
+    <button type="button" class="qtoggle" id="qText" data-act="searchtext" aria-pressed="false" title="content: Enter also searches the text of every transcript (slower). Off: titles only. Alt+C in the search box switches it">content</button>
   </div>
 
   <div class="banner" id="banner"></div>
@@ -393,6 +399,7 @@ var state = {
   renderDue: false,
   filter: '',                               // typed text, re-applied on every render
   search: null,                             // { requestId, query, content, pending, result }
+  searchText: false,                        // the content switch: a search reads the transcripts' text only while it is on (off at every load)
   pendingEnd: Object.create(null),          // sessionId -> { kind: 'confirming'|'pending'|'ended'|'error', archive, pid, until, message }
   prevWaiting: Object.create(null),
   prevUnseenAt: Object.create(null),        // sessionId -> the unseenAt last seen (the browser done Notification)
@@ -617,6 +624,7 @@ function api(method, url, body, ms) {
 // -- rows --------------------------------------------------------------------------------
 
 var BELL_OFF = '<svg width="11" height="11" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8a4 4 0 0 0-4 4v2.7L2.6 11h10.8L12 8.5V5.8a4 4 0 0 0-4-4zM6.4 12.6a1.6 1.6 0 0 0 3.2 0" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M2.2 2.2l11.6 11.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
+var BELL = '<svg width="11" height="11" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8a4 4 0 0 0-4 4v2.7L2.6 11h10.8L12 8.5V5.8a4 4 0 0 0-4-4zM6.4 12.6a1.6 1.6 0 0 0 3.2 0" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>';
 var ARCHIVED_WORDS = { board: 'archived here', 'claude-code': 'archived in Claude Code', both: 'archived here and in Claude Code' };
 var LIST_IDS = { sec: 'sections', res: 'l-results', arc: 'l-archived' };   // the lists a row can stand in; a status id names its list
 
@@ -741,9 +749,9 @@ function nameHtml(n) {
  *   [grip on hover][light] title ............ [ctx%] [lock] [mute] cuvis-ai-8f  3m
  * The light's shape and colour carry the state; its label and the row's tooltip say it in words
  * and since when. The short name (else the first 8 characters of the id) copies on click. On
- * hover and on focus the time gives way to ⋯ and Archive shows left of the marks; the menu (⋯, a
- * right-click, Shift+F10) holds the actions. A confirm for End or Archive takes the place of the
- * name and the time.
+ * hover and on focus the time gives way to ⋯, and Mute and Archive show left of the marks; the
+ * menu (⋯, a right-click, Shift+F10) holds the actions. A confirm for End or Archive takes the
+ * place of the name and the time.
  */
 function rowHtml(s, limits, opts) {
   opts = opts || {};
@@ -781,7 +789,7 @@ function rowHtml(s, limits, opts) {
 
   var marks = (locked ? '<span class="mark lock" title="locked: it keeps its place, the others sort around it">' + LOCK_ON + '</span>' : '')
     + (muted ? '<span class="mark muted" title="muted: no notifications, not counted">' + BELL_OFF + '</span>' : '');
-  var tail, arch = '';
+  var tail, arch = '', bell = '';
   if (confirmLive(pe)) {
     tail = pe.archive
       ? '<button class="confirm" data-act="archive" title="press again to end this session and keep it off the board; Escape keeps it">Archive?</button>'
@@ -797,6 +805,13 @@ function rowHtml(s, limits, opts) {
       ? 'archive: end this session, keep it off the board and close its Claude Code tab (asks first)'
       : archAct === 'archivepast' ? 'archive: off the board, and its Claude Code tab closes'
       : 'unarchive: its transcript comes back, so Claude Code lists it again, and it returns to its place on the board') + '">' + (archAct === 'unarchive' ? UNARCHIVE_ICON : ARCHIVE_ICON) + '</button>';
+    // Mute on the row itself, where the menu offers Mute or Unmute (a running row in a list), beside Archive
+    if (isLive && !opts.past && !(pe && pe.kind === 'pending')) {
+      var pm = state.pendingMute[sid];
+      var waits = Boolean(pm && pm.until > Date.now());
+      bell = '<button class="bell" data-act="' + (muted ? 'unmute' : 'mute') + '" tabindex="-1" aria-label="' + (muted ? 'Unmute' : 'Mute') + '"' + (waits ? ' aria-disabled="true"' : '')
+        + ' title="' + (muted ? 'unmute: notify and count this session again' : 'mute: no notifications and no count for this session') + '">' + (muted ? BELL : BELL_OFF) + '</button>';
+    }
     var age = note ? '<span class="age note' + (flashing ? '' : ' busy') + '">' + esc(note) + '</span>' : '<span class="age">' + esc(fmtAge(rowMinutes(s))) + '</span>';
     var short = shortName(s);
     tail = '<button class="sid' + (short ? ' named' : '') + '" data-act="copyval" data-key="sid" data-copy="' + esc(short || sid) + '" title="'
@@ -819,7 +834,7 @@ function rowHtml(s, limits, opts) {
     + '<span class="light ' + light + '" role="img" aria-label="' + esc(statusWords(s, light)) + '" title="' + esc(line) + '"></span>'
     + '<span class="' + h.cls + '">' + (opts.past ? markQuery(h.text, opts.query) : esc(h.text)) + '</span>'
     + (opts.tag ? '<span class="wtag" title="' + esc('VS Code window ' + opts.tag) + '">' + esc(opts.tag) + '</span>' : '')
-    + ctxNumber(s, limits, opts) + '<span class="tail">' + arch + marks + tail + '</span>'
+    + ctxNumber(s, limits, opts) + '<span class="tail">' + (bell || arch ? '<span class="hov">' + bell + arch + '</span>' : '') + marks + tail + '</span>'
     + '<span class="sr" id="' + esc(stId) + '">' + esc(line) + '</span>'
     + '</div>'
     + (pe && pe.kind === 'error' ? '<div class="rowerr">' + esc(pe.message || 'failed') + '</div>' : '')
@@ -1372,12 +1387,13 @@ function onRowClick(ev) {
     runGroupAction(gact, gid);
     return;
   }
-  var ctl = ev.target.closest ? ev.target.closest('button[data-act="fold"], button[data-act="archived"], button[data-act="show"], button[data-act="clearfilter"]') : null;
+  var ctl = ev.target.closest ? ev.target.closest('button[data-act="fold"], button[data-act="archived"], button[data-act="show"], button[data-act="clearfilter"], button[data-act="searchtext"]') : null;
   if (ctl) {                                               // section controls live outside the rows
     ev.stopPropagation();
     var key = ctl.getAttribute('data-section');
     var ctlAct = ctl.getAttribute('data-act');
     if (ctlAct === 'clearfilter') { clearSearch(); return; }
+    if (ctlAct === 'searchtext') { setSearchText(!state.searchText); return; }
     if (ctlAct === 'show') { applyShow(ctl.getAttribute('data-show')); return; }
     if (ctlAct === 'fold') state.folded[key] = !isFolded(key);
     else state.showArchived = !state.showArchived;
@@ -1718,10 +1734,21 @@ function runAction(act, sid, payload, fromMenu) {
 
 // -- search -------------------------------------------------------------------------------
 
+/*
+ * What a search reads: the pause after typing searches titles; Enter searches titles, and the text of
+ * the transcripts too only while the content switch is on. The switch is off at every load; turning
+ * it with a query in the box searches that query again the new way.
+ */
+function setSearchText(on) {
+  state.searchText = Boolean(on);
+  document.getElementById('qText').setAttribute('aria-pressed', state.searchText ? 'true' : 'false');
+  if (document.getElementById('q').value.trim()) startSearch(state.searchText);
+}
+
 function startSearch(withContent) {
   if (state.searchTimer) { clearTimeout(state.searchTimer); state.searchTimer = null; }
   var q = document.getElementById('q').value.trim();
-  var content = withContent !== false;      // Enter searches transcript text as well; the pause after typing searches titles
+  var content = withContent === true;
   if (!q) { clearSearch(); return; }
   var requestId = newRequestId();
   state.search = { requestId: requestId, query: q, content: content, pending: true, result: null };
@@ -2503,8 +2530,9 @@ qEl.addEventListener('input', function () {
   render();
 });
 qEl.addEventListener('keydown', function (ev) {
-  if (ev.key === 'Enter') { ev.preventDefault(); startSearch(); }
+  if (ev.key === 'Enter') { ev.preventDefault(); startSearch(state.searchText); }
   if (ev.key === 'Escape') { ev.preventDefault(); clearSearch(); }
+  if (ev.altKey && !ev.ctrlKey && !ev.metaKey && (ev.code === 'KeyC' || ev.key === 'c' || ev.key === 'C')) { ev.preventDefault(); setSearchText(!state.searchText); }
 });
 // a focused confirm: held while it has the focus; Escape keeps the session (the focus back on its row), Tab too (the focus moves on)
 document.addEventListener('focusin', function (ev) {

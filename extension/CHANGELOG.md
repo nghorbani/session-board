@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.14.1
+
+- Mute shows on the row beside Archive when you point at the row or focus it; on a muted row it is Unmute. It does what Mute in the row's menu does, on the rows whose menu offers it
+- Search reads titles only unless you ask for more: Enter searches every session on disk by title, and the transcript text only while the new content switch beside the search box is on (Alt+C in the box switches it). Turning the switch with a query in the box searches it again. The switch is off whenever the board loads
+
 ## 0.14.0
 
 - Every session is one line now. The actions that sat on the card (Steps, Details, Rename, Lock, Mute, Archive, End) are under ⋯ at the end of the row, which shows when you point at the row, and under a right-click on it; Shift+F10 opens the same menu on a focused row

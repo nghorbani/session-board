@@ -845,7 +845,7 @@ test('page (webview): a click on a kept card with "running" asks the host to res
   await page.close();
 });
 
-test('page: typing filters running and ended rows and, after a pause, searches every session by title once; the results skip what the board shows; Enter adds the text', opts, async () => {
+test('page: typing filters running and ended rows and, after a pause, searches every session by title once; the results skip what the board shows; Enter searches titles too while the content toggle is off', opts, async () => {
   fake.calls.length = 0;
   fake.snapshot = snapshotOf([row(A, 'Parser running', 'idle')], { ended: [ended(B, 'Parser ended'), ended(C, 'Unrelated')], order: { show: 'all' } });
   fake.search = { rows: [
@@ -864,8 +864,55 @@ test('page: typing filters running and ended rows and, after a pause, searches e
   assert.match(s.filterline, /^Filter “Parser”: 2 of 3 sessions/);
   await page.eval('document.getElementById("q").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); true');
   await page.until(() => searchCalls().length === 2, 'Enter');
-  assert.deepEqual(searchCalls(), ['Parser:0', 'Parser:1'], 'Enter searches the text too');
+  assert.deepEqual(searchCalls(), ['Parser:0', 'Parser:0'], 'Enter searches titles only: the text needs the content toggle');
   fake.search = { rows: [] };
+  await page.close();
+});
+
+const enterIn = (page) => page.eval('document.getElementById("q").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); true');
+const altCIn = (page) => page.eval('document.getElementById("q").dispatchEvent(new KeyboardEvent("keydown", { key: "c", code: "KeyC", altKey: true, bubbles: true, cancelable: true })); true');
+
+test('page: the content toggle beside the search box lets a search read the text: off at load; on, it searches again with the text and Enter reads the text; Alt+C in the box turns it off and searches titles again', opts, async () => {
+  fake.calls.length = 0;
+  fake.snapshot = snapshotOf([row(A, 'Parser running', 'idle')]);
+  fake.search = { rows: [] };
+  const page = await openPage();
+  await page.until((x) => x.rows.length === 1, 'the row');
+  const pressed = () => page.eval('document.getElementById("qText").getAttribute("aria-pressed")');
+  assert.equal(await pressed(), 'false', 'off at load');
+  await page.click('#qText');
+  assert.equal(await pressed(), 'true', 'a click turns it on');
+  await sleep(300);
+  assert.deepEqual(searchCalls(), [], 'with an empty box it only switches');
+  await page.click('#qText');
+  assert.equal(await pressed(), 'false', 'and off again');
+  await page.type('Parser');
+  await page.until(() => searchCalls().length === 1, 'the title search after the pause');
+  await page.click('#qText');
+  await page.until(() => searchCalls().length === 2, 'the search again, now with the text');
+  await enterIn(page);
+  await page.until(() => searchCalls().length === 3, 'Enter');
+  assert.deepEqual(searchCalls(), ['Parser:0', 'Parser:1', 'Parser:1'], 'on: the switch and Enter read the text');
+  await altCIn(page);
+  await page.until(() => searchCalls().length === 4, 'Alt+C');
+  assert.equal(await pressed(), 'false', 'Alt+C turns it off');
+  await enterIn(page);
+  await page.until(() => searchCalls().length === 5, 'Enter again');
+  assert.deepEqual(searchCalls().slice(3), ['Parser:0', 'Parser:0'], 'off: titles only again');
+  assert.equal(await page.eval('document.getElementById("q").value'), 'Parser', 'Alt+C typed nothing into the box');
+  await page.close();
+});
+
+test('page (webview): the search message reads the text only with the content toggle on', opts, async () => {
+  const page = await openWebviewPage(snapshotOf([row(A, 'Parser running', 'idle')]));
+  const searches = (s) => s.posted.filter((m) => m.type === 'search').map((m) => m.query + ':' + m.content);
+  await page.eval('(function () { var q = document.getElementById("q"); q.value = "Parser"; q.dispatchEvent(new Event("input")); return true; })()');
+  await page.until((x) => searches(x).length === 1, 'the title search after the pause');
+  await enterIn(page);
+  await page.until((x) => searches(x).length === 2, 'Enter');
+  await page.click('#qText');
+  const s = await page.until((x) => searches(x).length === 3, 'the switch');
+  assert.deepEqual(searches(s), ['Parser:false', 'Parser:false', 'Parser:true']);
   await page.close();
 });
 
@@ -1797,6 +1844,93 @@ test('page: a hovered row shows Archive beside its id, over the end of the title
   await page.close();
 });
 
+test('page: a hovered running row shows Mute right beside Archive, over the end of the title; a press mutes it at once and the bell turns into Unmute, which waits until a snapshot agrees; nothing else is sent and the row does not open', opts, async () => {
+  fake.calls.length = 0;
+  fake.snapshot = snapshotOf([
+    row(A, 'A running session with a title long enough to reach the buttons', 'idle', Object.assign({ activityAt: ago(1) }, win(1, 'alpha'))),
+    row(B, 'Other', 'idle', Object.assign({ pid: 200, activityAt: ago(2) }, win(1, 'alpha'))),
+  ], { thisWindowId: 1 });
+  const page = await openPage();
+  await page.until((x) => x.rows.length === 2, 'the rows');
+  const look = (id) => page.eval('(function () { var r = document.querySelector(' + JSON.stringify(rowSel(id)) + '); var m = r.querySelector(".bell"); var a = r.querySelector(".arch"); var t = r.querySelector(".title").getBoundingClientRect(); var d = r.querySelector(".sid").getBoundingClientRect();'
+    + ' if (!m) return { bell: null }; var mb = m.getBoundingClientRect(), ab = a.getBoundingClientRect();'
+    + ' return { bell: Number(getComputedStyle(m).opacity), act: m.getAttribute("data-act"), label: m.getAttribute("aria-label"), busy: m.getAttribute("aria-disabled") === "true", tab: m.tabIndex,'
+    + ' gap: Math.round(ab.left - mb.right), top: Math.round(mb.top - ab.top), title: Math.round(t.width), sid: Math.round(d.left) }; })()');
+  const still = await look(A);
+  assert.deepEqual([still.bell, still.act, still.label, still.busy, still.tab], [0, 'mute', 'Mute', false, -1], 'drawn, not shown, until the row is hovered; out of the Tab order like Archive');
+  await page.pointer(rowSel(A) + ' .title', 'move');
+  const hovered = await look(A);
+  assert.equal(hovered.bell, 1, 'shown on hover: ' + JSON.stringify(hovered));
+  assert.ok(hovered.gap >= 0 && hovered.gap <= 4, 'right beside Archive, to its left: ' + JSON.stringify(hovered));
+  assert.deepEqual([hovered.top, hovered.title, hovered.sid], [0, still.title, still.sid], 'on Archive\'s line; the title and the id keep their place');
+  await page.pointer(rowSel(A) + ' .bell');
+  await page.until((x) => x.mutedRows.includes(A), 'muted at once');
+  const pending = await look(A);
+  assert.deepEqual([pending.act, pending.label, pending.busy], ['unmute', 'Unmute', true], 'the bell turns into Unmute and waits for a snapshot');
+  await page.until(() => muteCalls().length === 1, 'the POST');
+  await page.pointer(rowSel(A) + ' .bell');                  // a second press while it waits
+  await sleep(400);
+  assert.deepEqual(fake.calls.map((c) => c.path), ['/api/mute/' + A], 'one request, and the row did not open');
+  fake.snapshot = snapshotOf([
+    row(A, 'A running session with a title long enough to reach the buttons', 'idle', Object.assign({ muted: true, activityAt: ago(1) }, win(1, 'alpha'))),
+    row(B, 'Other', 'idle', Object.assign({ pid: 200, activityAt: ago(2) }, win(1, 'alpha'))),
+  ], { thisWindowId: 1 });
+  const t0 = Date.now();
+  while ((await look(A)).busy && Date.now() - t0 < 5000) await sleep(100);
+  assert.deepEqual([(await look(A)).act, (await look(A)).busy], ['unmute', false], 'free once a snapshot agrees');
+  await page.pointer(rowSel(A) + ' .title', 'move');
+  await page.pointer(rowSel(A) + ' .bell');
+  await page.until((x) => x.mutedRows.length === 0, 'unmuted at once');
+  await page.until(() => muteCalls().length === 2, 'the second POST');
+  assert.deepEqual(muteCalls(), ['/api/mute/' + A, '/api/unmute/' + A]);
+  await page.close();
+});
+
+test('page: the bell on a row shows exactly where its menu offers Mute or Unmute: a running row, a muted one and a running row archived on the board have it, an ended row and a search row do not; a row asking Archive? has none', opts, async () => {
+  fake.calls.length = 0;
+  fake.snapshot = snapshotOf([
+    row(A, 'Running', 'idle', Object.assign({ activityAt: ago(1) }, win(1, 'alpha'))),
+    row(B, 'Archived while running', 'idle', Object.assign({ pid: 200, archived: true, archivedBy: 'board', activityAt: ago(2) }, win(1, 'alpha'))),
+    row(C, 'Muted one', 'idle', Object.assign({ pid: 300, muted: true, activityAt: ago(3) }, win(1, 'alpha'))),
+  ], Object.assign({ thisWindowId: 1, ended: [ended(F, 'Ended a while ago', Object.assign({ activityAt: ago(9) }, win(1, 'alpha')))] }, auto));
+  const page = await openPage();
+  await page.until((x) => x.rows.includes(A) && x.rows.includes(F), 'the rows');
+  await page.click('#toggleArchived');
+  await page.until((x) => x.archivedList.includes(B), 'the Archived list');
+  const bell = (id) => page.eval('(function () { var b = document.querySelector(' + JSON.stringify(rowSel(id) + ' .bell') + '); return b ? b.getAttribute("data-act") : null; })()');
+  for (const id of [A, B, C, F]) {
+    const items = await page.menu(id);
+    const offered = items.map((i) => i.split(':')[0]).find((i) => i === 'mute' || i === 'unmute') || null;
+    assert.equal(await bell(id), offered, 'the bell of ' + id + ' and its menu ' + JSON.stringify(items));
+  }
+  assert.deepEqual([await bell(A), await bell(B), await bell(C), await bell(F)], ['mute', 'mute', 'unmute', null]);
+  await page.pointer(rowSel(A) + ' .title', 'move');
+  await page.pointer(rowSel(A) + ' .arch');
+  await page.until((x) => x.confirmText === 'Archive?', 'the confirm');
+  assert.equal(await bell(A), null, 'none while the row asks Archive?');
+  await page.press('Escape');
+  const t1 = Date.now();
+  while ((await bell(A)) !== 'mute' && Date.now() - t1 < 5000) await sleep(100);
+  assert.equal(await bell(A), 'mute', 'back after Escape');
+  fake.search = { rows: [{ sessionId: P, title: 'Old spike', live: false, status: 'past', folder: 'x', cwd: 'C:\\x', path: 'C:\\t\\x\\p.jsonl', activityAt: ago(5000), snippets: [] }] };
+  await page.search('Old');
+  await page.until((x) => x.results.includes(P), 'the search row');
+  assert.equal(await bell(P), null, 'a search row has none');
+  fake.search = { rows: [] };
+  assert.equal(muteCalls().length, 0, 'nothing muted');
+  await page.close();
+});
+
+test('page (webview): a press on the bell of a row posts mute to the host and does not open the session', opts, async () => {
+  const page = await openWebviewPage(snapshotOf([row(A, 'Spike', 'idle', Object.assign({ activityAt: ago(1) }, win(1, 'alpha')))], { thisWindowId: 1 }));
+  await page.until((x) => x.rows.includes(A), 'the row');
+  await page.pointer(rowSel(A) + ' .title', 'move');
+  await page.pointer(rowSel(A) + ' .bell');
+  const s = await page.until((x) => x.posted.some((m) => m.type === 'mute'), 'the message');
+  assert.deepEqual(s.posted.filter((m) => m.type !== 'refresh'), [{ type: 'mute', sessionId: A }], 'only the mute');
+  await page.close();
+});
+
 test('page (webview): the row of the session you are in is highlighted, as in Claude Code\'s list, and follows the host\'s activeSession; none when the host names none', opts, async () => {
   const page = await openWebviewPage(snapshotOf([
     row(A, 'Spike', 'idle', Object.assign({ activityAt: ago(1) }, win(1, 'alpha'))),
@@ -2270,7 +2404,7 @@ test('page (webview): in a light theme the lights take the darker shades, each a
   await page.close();
 });
 
-test('page: at 300 and 400 px a grouped, locked, muted row of another window keeps a title of 100 px or more and nothing overflows, in the side bar and in a narrow browser window; the context number goes below a 340 px row', opts, async () => {
+test('page: at 300 and 400 px a grouped, locked, muted row of another window keeps a title of 100 px or more and nothing overflows, in the side bar and in a narrow browser window; the context number goes below a 340 px row; hovered, its Mute and Archive start right of the light', opts, async () => {
   const snap = snapshotOf([
     row(A, 'A rather long title for a session that works on the parser and its tests', 'idle', Object.assign({ name: 'session-dashboard-with-a-long-name-3f', groupId: G1, lockSlot: 0, lockGroup: G1, muted: true, contextTokens: 95000, pct: 95 }, win(2, 'a-window-with-a-long-name'))),
     row(B, 'Short', 'idle', Object.assign({ pid: 200 }, win(1, 'here'))),
@@ -2290,6 +2424,11 @@ test('page: at 300 and 400 px a grouped, locked, muted row of another window kee
       assert.equal(m.overflow <= 0 && m.page <= 0, true, 'nothing overflows, ' + where);
       assert.ok(m.id >= 40 && m.lock === 11 && m.mute === 11, 'the id and the marks never shrink, ' + where);
       assert.equal(m.ctx === 'none', m.line < 340, 'the context number only in a row of 340 px or more, ' + where);
+      await page.pointer(rowSel(A) + ' .title', 'move');
+      const h = await page.eval('(function () { var r = document.querySelector(' + JSON.stringify(rowSel(A)) + '); var line = r.querySelector(".line"); var hov = r.querySelector(".hov").getBoundingClientRect(); var light = r.querySelector(".light").getBoundingClientRect();'
+        + ' return { buttons: r.querySelectorAll(".hov button").length, shown: Number(getComputedStyle(r.querySelector(".hov .bell")).opacity), left: Math.round(hov.left), light: Math.round(light.right), overflow: line.scrollWidth - line.clientWidth }; })()');
+      assert.deepEqual([h.buttons, h.shown, h.overflow <= 0], [2, 1, true], 'hovered: Mute and Archive shown, nothing overflows, ' + where + ' ' + JSON.stringify(h));
+      assert.ok(h.left > h.light, 'the two buttons start right of the light, ' + where + ' ' + JSON.stringify(h));
       await page.close();
     }
   }

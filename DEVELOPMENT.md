@@ -403,7 +403,9 @@ real `claude` call; new page behaviour gets a scripted snapshot in the page suit
   the switch with a newer window in both directions. A file without `v` is from 0.11.2, whose
   "all" reads as auto. ⤓ on an ended row is `archivePast()`: the archive marker, then
   `stowTranscript()`. Typing in the search box filters the sections and, after 400 ms without a
-  key, runs the title search (`startSearch(false)`); Enter adds content.
+  key, runs the title search (`startSearch(false)`); Enter runs `startSearch(state.searchText)`: titles,
+  and content only while the content switch (`#qText`, Alt+C in the box) is on. The switch is page
+  state, off at every load; `setSearchText()` searches the query in the box again when it turns.
 - **Ids copy on click**: the agent name and "Session <8>" on a row, and every value in the
   details line (ⓘ), are `copyval` buttons; the page sends `copyText` to the host or uses
   `navigator.clipboard` on the browser page. The resume command is copied only where a click
