@@ -191,9 +191,11 @@ Anthropic; it reads the local files and CLI output that Claude Code leaves on yo
   box clears. The results heading says what was read, "in titles" or "in titles and text". A
   result is a row like the others, with up to two snippets under it; its folder is in the row's
   tooltip and its transcript path in Details. A line above the results says when the pass was
-  partial. Click a past session to resume it in this
-  window when its folder is open here; otherwise the resume command is copied and you can
-  open the folder in a new window as the first step. An archived session's status says
+  partial. Click a past session to resume it in the
+  window that has its folder open, this one or another, also when the folder was moved since the
+  session started (its transcript has to be in the project folder of the new place). With no
+  such window the resume command is copied and you can open the folder in a new window as the
+  first step. An archived session's status says
   "archived here" or "archived in Claude Code"; a click on a board-archived row brings the
   transcript back before it resumes.
 - Command palette: **Session Board: Open Session…**, **Session Board: Search Sessions…**,

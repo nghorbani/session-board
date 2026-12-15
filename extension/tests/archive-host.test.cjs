@@ -166,6 +166,53 @@ test('openPast: a restore that fails posts the error and resumes nothing', async
   assert.ok(!vscode.__status.some((t) => /^Copied:/.test(t)), 'nothing copied');
 });
 
+/** openPast with the window that holds the transcript scripted; the start folder is gone, or `startFolder`, which this window then has open. */
+async function openMoved(win, patches, startFolder) {
+  const focused = [];
+  const b = boot(Object.assign({
+    stowedTranscripts: () => [], readArchived: () => new Set(), liveTranscripts: () => [__filename],
+    windowForTranscript: () => win, boardAlive: () => 'nima-ghorbani.session-board-vscode',
+    focusSession: async (...args) => { focused.push(args); },
+  }, noUsage, patches), { last: last() });
+  if (startFolder) vscode.workspace.workspaceFolders = [{ uri: { fsPath: startFolder } }];
+  await b.provider.openPast(P, __filename, startFolder || 'C:\\gone\\repo');
+  const opened = vscode.__executed.filter(([c]) => c === 'claude-vscode.editor.open').map((c) => c[1]);
+  return { focused, opened, result: lastMsg(b.posted, 'openResult') };
+}
+
+test('openPast: the start folder is gone but this window holds the transcript: it opens here, nothing is copied', async () => {
+  const r = await openMoved({ windowId: 3, exthostPid: process.pid });
+  assert.deepEqual([r.opened, r.focused, r.result.ok], [[P], [], true], JSON.stringify(r));
+  assert.deepEqual(vscode.__clipboard, []);
+});
+
+test('openPast: another open window holds the transcript: it opens there, nothing is copied', async () => {
+  const r = await openMoved({ windowId: 4, exthostPid: 999 });
+  assert.deepEqual(r.focused, [[P, 4, { viaBoard: 'nima-ghorbani.session-board-vscode' }]]);
+  assert.deepEqual([r.opened, r.result.ok, vscode.__clipboard], [[], true, []], JSON.stringify(r));
+});
+
+test('openPast: the other window cannot be reached: the resume command is copied and the failure is logged', async () => {
+  const r = await openMoved({ windowId: 4, exthostPid: 999 }, { focusSession: async () => { throw new Error('code not found'); } });
+  assert.deepEqual([r.result.ok, r.result.message, vscode.__clipboard], [false, 'copied resume command', ['claude --resume ' + P]], JSON.stringify(r));
+  assert.ok(vscode.__log.some(([, m]) => /code not found/.test(m)), JSON.stringify(vscode.__log));
+  assert.deepEqual(vscode.__infos, [], 'no hint to open a folder: a window has it open');
+  assert.match(vscode.__warnings[0], /^Could not reach the window that lists this session\. Copied: claude --resume /);
+});
+
+test('openPast: the start folder is open here, the newest transcript belongs to another window: it opens there, not the older copy here', async () => {
+  const there = await openMoved({ windowId: 4, exthostPid: 999 }, {}, __dirname);
+  assert.deepEqual([there.opened, there.focused.length, there.result.ok], [[], 1, true], JSON.stringify(there));
+  const here = await openMoved(null, {}, __dirname);
+  assert.deepEqual([here.opened, here.focused, here.result.ok], [[P], [], true], 'no window lists it: the start folder decides ' + JSON.stringify(here));
+});
+
+test('openPast: no open window holds the transcript: the resume command is copied, and the log says why', async () => {
+  const r = await openMoved(null);
+  assert.deepEqual([r.opened, r.focused, r.result.ok, vscode.__clipboard], [[], [], false, ['claude --resume ' + P]], JSON.stringify(r));
+  assert.ok(vscode.__log.some(([, m]) => m.includes('openPast ' + P) && /no open window/.test(m)), JSON.stringify(vscode.__log));
+});
+
 test('copyResume: a stowed transcript is restored before the command is copied; a failed restore copies nothing', async () => {
   const un = [];
   const ok = boot({ stowedTranscripts: () => ['C:\\t\\a.jsonl'], unarchiveSession: async (id) => { un.push(id); return { restoredTo: 'C:\\p\\a.jsonl' }; } }, { last: last() });
