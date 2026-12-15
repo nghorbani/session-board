@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.14.2
+
+- A click on a past session opens it in the window that lists it, also when the folder it started in was moved or renamed; before, the board copied the resume command. A past session of another open window opens there. The command is still copied when no open window lists the session
+
 ## 0.14.1
 
 - Mute shows on the row beside Archive when you point at the row or focus it; on a muted row it is Unmute. It does what Mute in the row's menu does, on the rows whose menu offers it

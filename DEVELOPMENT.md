@@ -264,7 +264,11 @@ real `claude` call; new page behaviour gets a scripted snapshot in the page suit
   filtered to ids VS Code lists as installed; a record older than a day is deleted by the next
   board that reads it), else Claude Code's own handler, which always
   opens an editor tab. VS Code's `URLHandlerRouter` routes on `windowId=<N>` and the handling
-  window force-focuses itself.
+  window force-focuses itself. A past session has no process to place it: `openPast()` opens it
+  here when its start folder is in the workspace, else asks `windowForTranscript()` (core.cjs) for
+  the open window whose folder keys hold its newest transcript, the folders `listedSessions()`
+  reads. The start folder alone is not enough, since a transcript keeps it after the repository
+  has moved. With no such window the resume command is copied.
 - **End**: registry record `~/.claude/sessions/<pid>.json` must name the session, its status
   is re-read (busy/waiting needs an explicit force), the process must be `claude.exe` with a
   creation time within 5 s of the record (`procStart` FILETIME), then `taskkill /PID /T /F`

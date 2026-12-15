@@ -784,7 +784,7 @@ function rowHtml(s, limits, opts) {
   var line = statusLine(s, light, muted);
   if (pe && pe.kind === 'error') line += ' · ' + (pe.message || 'failed');
   var h = heading(s);
-  var hint = !isLive ? 'click: resume this session (in this window when its folder is open here)'
+  var hint = !isLive ? 'click: resume this session (in the window that has its folder open)'
     : s.window ? 'click: open this session in VS Code' + (s.unseen ? ' (marks it seen)' : '') : 'no VS Code window found; click copies: claude --resume ' + sid;
   if (board) hint += '; Alt+Up or Alt+Down moves and locks the row';
   hint += '; right-click or Shift+F10: its actions';

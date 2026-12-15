@@ -92,6 +92,16 @@ try { fs.symlinkSync(realRoot, linkRoot, 'junction'); } catch (_) { linked = fal
 const [L1, L2] = ['7', '0'].map(id);
 transcript(folderOf(linkRoot), L1, [user(L1, 'opened through the link')], 2 * 60 * 1000);
 transcript(folderOf(linked ? fs.realpathSync.native(realRoot) : realRoot), L2, [user(L2, 'opened at the real path')], 4 * 60 * 1000);   // the long form of a short (8.3) temp path
+// a repository that moved: the transcripts still name the folder they started in
+const [M1, M2, M3] = ['1a', '2b', '3c'].map((n) => n.repeat(4) + '-1111-4111-8111-111111111111');
+const MOVED = 'd:/code/moved';
+const GONE = { cwd: 'C:\\old\\repo' };
+const atOld = transcript(folderOf('C:/old/repo'), M1, [user(M1, 'moved along', GONE)], DAY);
+const atNew = transcript(folderOf(MOVED), M1, [user(M1, 'moved along', GONE)], DAY);
+fs.utimesSync(atNew, fs.statSync(atOld).mtime, fs.statSync(atOld).mtime);                    // copied with its time: neither copy is newer
+transcript(folderOf(MOVED), M2, [user(M2, 'the copy left behind', GONE)], 9 * DAY);
+transcript(folderOf('d:/elsewhere'), M2, [user(M2, 'went on in a folder no window has', GONE)], 8 * DAY);
+transcript(folderOf(MOVED), M3, [user(M3, 'only here', GONE)], 10 * DAY);
 
 function heartbeat(pid, root, ageMs) {
   core.writeHeartbeat(pid, 'nima-ghorbani.session-board-vscode', 'win' + pid, false, '0.11.3', root);
@@ -221,6 +231,27 @@ test('two windows: each lists its own folder; a worktree session shows in the wo
   heartbeat(W2, REPO);
   heartbeat(W1, REPO);
   assert.deepEqual([...new Set(Object.values(where(list().ended)))], [1], 'every row once, in the lower window');
+});
+
+test('windowForTranscript: the open window whose folder holds the newest copy, wherever the session started; this window wins a tie; none when the newest copy is in no window', () => {
+  const at = (sid, pid) => { const w = core.windowForTranscript(sid, pid); return w && [w.windowId, w.exthostPid]; };
+  clearHeartbeats();
+  assert.equal(at(M3, W1), null, 'no window open');
+  heartbeat(W1, MOVED);
+  assert.deepEqual(at(M3, W1), [1, W1], 'the start folder is gone, the transcript is in the window\'s folder');
+  assert.deepEqual(at(M3, W2), [1, W1], 'asked from another window');
+  assert.deepEqual(at(M1, W1), [1, W1], 'two copies of one time: the one a window holds');
+  assert.equal(at(M2, W1), null, 'the conversation went on elsewhere: the older copy is not opened in its place');
+  assert.equal(at('ffffffff-9999-4999-8999-999999999999', W1), null, 'no transcript');
+  heartbeat(W2, MOVED);
+  assert.deepEqual(at(M3, W2), [2, W2], 'two windows on one folder: the window that asks');
+  assert.deepEqual(at(M3, 1), [1, W1], 'else the lower window id');
+  clearHeartbeats();
+  heartbeat(W1, REPO);
+  heartbeat(W2, WT);
+  assert.deepEqual(at(H, W1), [2, W2], 'the newer copy\'s window, not the one that asks');
+  heartbeat(W1, MOVED, 120000);
+  assert.equal(at(M3, W2), null, 'its window closed');
 });
 
 test('a root reached through a junction lists the folders of both paths', { skip: !linked && 'no junction here' }, () => {

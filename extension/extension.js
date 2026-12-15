@@ -682,7 +682,8 @@ class BoardProvider {
   }
 
   /**
-   * A past session: resume in place when its folder is in this window, otherwise hand over.
+   * A past session: resumed in this window when its start folder or its transcript belongs here,
+   * else in the open window that holds the transcript, else handed over as a resume command.
    * A transcript the board stowed (or a board marker) is brought back first, and the path is
    * resolved by id afterwards: the page may still hold the stowed path.
    */
@@ -709,11 +710,22 @@ class BoardProvider {
     if (liveRow && core.pidAlive(liveRow.pid)) return this.openSession(sessionId);
 
     const folders = (vscode.workspace.workspaceFolders || []).map((f) => f.uri.fsPath);
-    const here = cwd && folders.some((f) => core.isInside(cwd, f));
+    const win = core.windowForTranscript(sessionId, process.pid);
+    const here = (cwd && folders.some((f) => core.isInside(cwd, f))) || (win && win.exthostPid === process.pid);
     if (here) {
       this.log.info('openPast ' + sessionId + ': resuming in this window');
       if (await this.revealHere(sessionId)) { this.post({ type: 'openResult', sessionId, ok: true, restoredTo }); return; }
-    }
+    } else if (win) {
+      const viaBoard = core.boardAlive(win.exthostPid);
+      this.log.info('openPast ' + sessionId + ': window ' + win.windowId + (viaBoard ? ' via ' + viaBoard : ' via anthropic.claude-code'));
+      try {
+        await core.focusSession(sessionId, win.windowId, { viaBoard });
+        this.post({ type: 'openResult', sessionId, ok: true, restoredTo });
+        return;
+      } catch (e) {
+        this.log.error('openPast ' + sessionId + ': window ' + win.windowId + ' not reached: ' + String((e && e.message) || e));
+      }
+    } else this.log.info('openPast ' + sessionId + ': no open window holds it, copying resume command');
     await this.copyResume(sessionId);
     this.post({ type: 'openResult', sessionId, ok: false, message: 'copied resume command', restoredTo });
     const folderExists = cwd && fs.existsSync(cwd);

@@ -709,6 +709,41 @@ function headFacts(file, size, mtime) {
   return rec;
 }
 
+/** Every window with a fresh board heartbeat that names its root, with that root's folder keys; lowest window id first. */
+function openWindows() {
+  const windows = [];
+  const seen = new Set();
+  for (const { rec } of readHeartbeats()) {
+    if (!rec || typeof rec.root !== 'string' || !rec.root) continue;
+    if (!(Date.now() - Number(rec.at) < HEARTBEAT_FRESH_MS)) continue;
+    if (!hostAlive(rec.pid)) continue;                       // its window closed a moment ago: a host that is gone owns no folder
+    const windowId = windowIdForExthost(Number(rec.pid));
+    if (!windowId || seen.has(windowId)) continue;
+    seen.add(windowId);
+    const name = typeof rec.name === 'string' && rec.name && !/^Untitled\b/.test(rec.name) ? rec.name : path.basename(rec.root);
+    windows.push({ windowId, exthostPid: Number(rec.pid), label: name, keys: rootFolderKeys(rec.root) });
+  }
+  return windows.sort((a, b) => a.windowId - b.windowId);
+}
+
+/**
+ * The open window that lists a past session: the one whose folder keys hold its transcript,
+ * wherever the session started (a repository may have moved since). { windowId, exthostPid,
+ * label, keys } or null. Only the newest copy counts, so an older one is never opened in its
+ * place; copies of one time (a project folder copied with its file times) count alike. Among
+ * several windows `preferPid`, the extension host that asks, wins, else the lowest window id.
+ */
+function windowForTranscript(sessionId, preferPid) {
+  const copies = [];
+  for (const file of liveTranscripts(sessionId)) {
+    try { copies.push({ key: folderKey(path.basename(path.dirname(file))), mtime: fs.statSync(file).mtimeMs }); } catch (_) { /* moved away a moment ago */ }
+  }
+  const newest = Math.max(...copies.map((c) => c.mtime));
+  const keys = new Set(copies.filter((c) => c.mtime === newest).map((c) => c.key));
+  const holders = openWindows().filter((w) => w.keys.some((k) => keys.has(k)));
+  return holders.find((w) => w.exthostPid === preferPid) || holders[0] || null;
+}
+
 /**
  * The sessions of every window with a fresh board heartbeat that names its root, as Claude Code
  * lists them: { ended, archived }. `ended` holds the ones not running and not archived;
@@ -723,20 +758,8 @@ function listedSessions(liveIds, claudeIds, boardIds, opts) {
   const includeProgrammatic = Boolean(opts && opts.includeProgrammatic);
   const kept = (opts && opts.kept) || null;                  // readKept(): the sessions that ran in a window
   const liveRuns = kept ? ((opts && opts.liveRuns) || aliveRuns()) : null;
-  const windows = [];
-  const seen = new Set();
-  for (const { rec } of readHeartbeats()) {
-    if (!rec || typeof rec.root !== 'string' || !rec.root) continue;
-    if (!(Date.now() - Number(rec.at) < HEARTBEAT_FRESH_MS)) continue;
-    if (!hostAlive(rec.pid)) continue;                       // its window closed a moment ago: a host that is gone owns no folder
-    const windowId = windowIdForExthost(Number(rec.pid));
-    if (!windowId || seen.has(windowId)) continue;
-    seen.add(windowId);
-    const name = typeof rec.name === 'string' && rec.name && !/^Untitled\b/.test(rec.name) ? rec.name : path.basename(rec.root);
-    windows.push({ windowId, exthostPid: Number(rec.pid), label: name, keys: rootFolderKeys(rec.root) });
-  }
+  const windows = openWindows();
   if (!windows.length) return { ended: [], archived: [] };
-  windows.sort((a, b) => a.windowId - b.windowId);
   const owner = new Map();   // folder key -> window; a folder two windows share goes to the lower id
   for (const w of windows) for (const k of w.keys) if (!owner.has(k)) owner.set(k, w);
   const folders = transcriptsByFolder();
@@ -3192,6 +3215,7 @@ module.exports = {
   readShowMode,
   setShowMode,
   listedSessions,
+  windowForTranscript,
   claudeArchivedRows,
   projectFolderName,
   archivePast,
