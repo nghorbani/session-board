@@ -682,8 +682,9 @@ class BoardProvider {
   }
 
   /**
-   * A past session: resumed in this window when its start folder or its transcript belongs here,
-   * else in the open window that holds the transcript, else handed over as a resume command.
+   * A past session: resumed in the open window that holds its newest transcript, this one or
+   * another. With no such window its start folder decides: resumed here when the folder is open
+   * here, else handed over as a resume command.
    * A transcript the board stowed (or a board marker) is brought back first, and the path is
    * resolved by id afterwards: the page may still hold the stowed path.
    */
@@ -711,7 +712,7 @@ class BoardProvider {
 
     const folders = (vscode.workspace.workspaceFolders || []).map((f) => f.uri.fsPath);
     const win = core.windowForTranscript(sessionId, process.pid);
-    const here = (cwd && folders.some((f) => core.isInside(cwd, f))) || (win && win.exthostPid === process.pid);
+    const here = win ? win.exthostPid === process.pid : cwd && folders.some((f) => core.isInside(cwd, f));
     if (here) {
       this.log.info('openPast ' + sessionId + ': resuming in this window');
       if (await this.revealHere(sessionId)) { this.post({ type: 'openResult', sessionId, ok: true, restoredTo }); return; }
@@ -724,6 +725,10 @@ class BoardProvider {
         return;
       } catch (e) {
         this.log.error('openPast ' + sessionId + ': window ' + win.windowId + ' not reached: ' + String((e && e.message) || e));
+        await this.copyResume(sessionId);
+        this.post({ type: 'openResult', sessionId, ok: false, message: 'copied resume command', restoredTo });
+        vscode.window.showWarningMessage('Could not reach the window that lists this session. Copied: claude --resume ' + sessionId);
+        return;
       }
     } else this.log.info('openPast ' + sessionId + ': no open window holds it, copying resume command');
     await this.copyResume(sessionId);
