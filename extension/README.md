@@ -2,9 +2,9 @@
 
 Your Claude Code sessions at a glance, across every VS Code window: who is waiting for you,
 who is working, how much context each has used, and how much of your usage limits is left.
-A row's actions (Steps, Details, Rename, Move to group, Lock, Mute, Archive, End) are under ⋯
+A row's actions (Steps, Details, Rename, Move to group, Lock, Mute, Recycle context, Archive, End) are under ⋯
 at the end of the row, which shows when you point at it, or under a right-click on the row.
-Archive and Mute also show on the row itself, beside the id, when you point at it.
+Recycle context, Mute and Archive also show on the row itself, beside the id, when you point at it.
 
 Every session is one line: a light for its state, its title, its short name (`cuvis-ai-8f`)
 or the first 8 characters of its id, and the time. Click a row to jump to that session, and search every session on disk by title
@@ -152,6 +152,11 @@ Anthropic; it reads the local files and CLI output that Claude Code leaves on yo
   A rename made in Claude Code shows on the board with the next poll.
 - **Mute** in the menu mutes the session and **Unmute** unmutes it (see Muted above). No
   confirmation; the flag changes at once.
+- **Recycle context** compacts a session without losing the thread. The session stops after the
+  command that runs, writes a checkpoint (goal, decisions, state, steps left), is compacted in
+  the same process, reads the checkpoint back and goes on with the next step. You press
+  nothing in between; the row says pausing, saving and compacting on the way. See Recycle
+  context below.
 - **The grip moves the row, Lock in place holds it**: drag the grip at the left edge onto
   another row of its list, or press Alt+Up or Alt+Down on the focused row. No confirmation;
   the row moves at once and is locked where it lands. Dropped on a group's head, the row joins
@@ -273,6 +278,35 @@ shown as you wrote it.
 The bar appears when `autoCompactWindow` is set in `~/.claude/settings.json`; it turns amber
 at the save mark (`CONTEXT_GUARD_THRESHOLD_TOKENS`, default 92 % of the window) and red at
 the window. Without the setting the row shows the token count only.
+
+## Recycle context
+
+For a session in a VS Code window with more than 120k tokens of context, busy or idle, that is
+not waiting for an answer. Windows only; it needs Node.js on the PATH.
+
+**Turning it on.** The first click asks. It adds one hook to five events in
+`~/.claude/settings.json` (SessionStart, FileChanged, Stop, ConfigChange, PreCompact) and
+leaves the rest of the file as it is, with a copy beside it (`settings.json.bak-session-board`).
+"Session Board: Turn Off Recycle Context" in the command palette takes the entries out again.
+Turn it off before you uninstall the board. Sessions that were open before can use it from
+their next start, resume or compact on, or while they work.
+
+**What happens.** Nothing outside Claude Code can send `/compact` to a running session, so the
+hook lowers the session's own compact limit for about two seconds: it writes
+`CLAUDE_CODE_AUTO_COMPACT_WINDOW` into `.claude/settings.local.json` of the project, Claude
+Code compacts on its next request, and the hook puts everything back. Other sessions in the
+folder do not take the limit over. Two sessions of one folder are recycled one after the other.
+
+**The checkpoint** is the session's last message before the compact, with the branch and the
+changed files added. The last five of each session are kept in
+`%LOCALAPPDATA%\SessionBoard\recycle\checkpoints` for a month.
+
+**When it does not work**, the row says "not recycled" and why. If the checkpoint was saved but
+the session did not compact, the board puts `/compact` into its chat box: press Enter, and the
+checkpoint comes back after that compact too.
+
+A session that runs with all hooks disabled is not protected from the lower limit in those two
+seconds. Commands a session has already sent in one go all finish before it can pause.
 
 ## Usage limits
 

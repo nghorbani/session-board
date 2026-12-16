@@ -1,0 +1,184 @@
+'use strict';
+/*
+ * Recycle context, the board side (recycle.cjs): turning the hook on and off in the user's
+ * settings.json, keeping the installed hook current, what a row may ask for, and ending a request
+ * nobody will answer. The hook itself is in recycle-hook.test.cjs.
+ */
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { createRecycle, MIN_TOKENS } = require('../recycle.cjs');
+const hookApi = require('../recycle-hook.cjs');
+
+const A = '11111111-2222-4333-8444-555555555555';
+const B = '66666666-7777-4888-9999-000000000000';
+const DEAD = 999999;
+const EVENTS = ['ConfigChange', 'FileChanged', 'PreCompact', 'SessionStart', 'Stop'];
+
+function world(t, settings, opts) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-recycle-board-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const claudeDir = path.join(dir, 'claude'), dataDir = path.join(dir, 'data');
+  fs.mkdirSync(claudeDir, { recursive: true });
+  const file = path.join(claudeDir, 'settings.json');
+  if (settings !== undefined) fs.writeFileSync(file, settings);
+  const recycle = createRecycle(Object.assign({ dataDir, claudeDir, supported: true, nodeVersion: () => 'v22.0.0' }, opts));
+  return { dir, dataDir, file, recycle, hook: path.join(dataDir, 'recycle', 'hook.cjs'), read: () => fs.readFileSync(file, 'utf8'), json: () => JSON.parse(fs.readFileSync(file, 'utf8')) };
+}
+const row = (extra) => Object.assign({ sessionId: A, pid: process.pid, status: 'idle', window: { id: 1 }, contextTokens: MIN_TOKENS, startedAt: Date.now() - 60000 }, extra);
+const listen = (w, id) => hookApi.createStore(path.join(w.dataDir, 'recycle'), { patience: 0 }).markListening(id || A);
+
+const MINE = JSON.stringify({ model: 'opus', hooks: { Stop: [{ hooks: [{ type: 'command', command: 'node mine.cjs' }] }], PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'x' }] }] }, env: { A: '1' } }, null, 2) + '\n';
+
+test('turning on adds the five events next to the user\'s own hooks and keeps a copy; turning off gives the same file back', (t) => {
+  const w = world(t, MINE);
+  assert.deepEqual(w.recycle.state(), { on: false });
+  w.recycle.turnOn();
+  assert.deepEqual(w.recycle.state(), { on: true });
+  const s = w.json();
+  const ours = (ev) => s.hooks[ev].flatMap((g) => g.hooks).filter((h) => h.command.includes('recycle/hook.cjs'));
+  for (const ev of EVENTS) assert.equal(ours(ev).length, 1, ev);
+  assert.equal(s.hooks.Stop[0].hooks[0].command, 'node mine.cjs', 'the user\'s hook stays first');
+  assert.equal(ours('FileChanged')[0].asyncRewake, true, 'this is what wakes an idle session');
+  assert.deepEqual([s.model, s.env], ['opus', { A: '1' }]);
+  assert.equal(fs.readFileSync(w.file + '.bak-session-board', 'utf8'), MINE);
+  assert.equal(fs.readFileSync(w.hook, 'utf8'), fs.readFileSync(path.join(__dirname, '..', 'recycle-hook.cjs'), 'utf8'));
+  w.recycle.turnOn();
+  assert.equal(ours('Stop').length, 1, 'twice is once');
+  assert.deepEqual(w.recycle.turnOff(), { ok: true });
+  assert.equal(w.read(), MINE);
+  assert.deepEqual(w.recycle.state(), { on: false });
+});
+
+test('no settings file yet: on writes one, off leaves an empty object', (t) => {
+  const w = world(t);
+  w.recycle.turnOn();
+  assert.deepEqual(Object.keys(w.json().hooks).sort(), EVENTS);
+  w.recycle.turnOff();
+  assert.deepEqual(w.json(), {});
+});
+
+test('a settings file that does not parse, or no node: refused, and nothing is written', (t) => {
+  const broken = '{ "hooks": { // mine\n } }';
+  const w = world(t, broken);
+  assert.throws(() => w.recycle.turnOn(), /settings\.json does not parse/);
+  assert.equal(w.read(), broken);
+  assert.deepEqual(w.recycle.state(), { on: false });
+  const n = world(t, MINE, { nodeVersion: () => null });
+  assert.throws(() => n.recycle.turnOn(), /node/i);
+  assert.equal(n.read(), MINE);
+  assert.equal(fs.existsSync(n.hook), false);
+});
+
+test('only some of the five events left in the file count as off, and turning on completes them', (t) => {
+  const w = world(t, MINE);
+  w.recycle.turnOn();
+  const s = w.json();
+  delete s.hooks.ConfigChange;                       // without this guard other sessions would not be safe
+  fs.writeFileSync(w.file, JSON.stringify(s, null, 2));
+  assert.deepEqual(w.recycle.state(), { on: false });
+  assert.equal(w.recycle.request(row()).ok, false);
+  w.recycle.turnOn();
+  assert.deepEqual(w.recycle.state(), { on: true });
+});
+
+test('turning off is refused while a session is being recycled, and forgets which sessions listen', (t) => {
+  const w = world(t, MINE);
+  w.recycle.turnOn();
+  listen(w);
+  assert.equal(w.recycle.request(row()).ok, true);
+  const off = w.recycle.turnOff();
+  assert.equal(off.ok, false);
+  assert.match(off.message, /being recycled/);
+  assert.deepEqual(w.recycle.state(), { on: true });
+  w.recycle.sweep([row({ pid: DEAD })], Date.now());                       // same process still runs: nothing changes
+  assert.equal(w.recycle.turnOff().ok, false);
+  w.recycle.sweep([], Date.now() + 61000);                                  // not taken within a minute
+  assert.equal(w.recycle.turnOff().ok, true);
+  w.recycle.turnOn();
+  assert.match(w.recycle.rowState(row()).blocked, /next start/, 'its watch may have gone with the hooks');
+});
+
+test('the installed hook is replaced by the same or a newer version, never by an older board', (t) => {
+  const w = world(t, MINE);
+  w.recycle.refreshHook();
+  assert.equal(fs.existsSync(w.hook), false, 'off: nothing is installed');
+  w.recycle.turnOn();
+  const own = fs.readFileSync(w.hook, 'utf8');
+  fs.writeFileSync(w.hook, own.replace(/HOOK_VERSION = \d+/, 'HOOK_VERSION = 0') + '// old\n');
+  w.recycle.refreshHook();
+  assert.equal(fs.readFileSync(w.hook, 'utf8'), own);
+  const newer = own.replace(/HOOK_VERSION = \d+/, 'HOOK_VERSION = 99');
+  fs.writeFileSync(w.hook, newer);
+  w.recycle.refreshHook();
+  assert.equal(fs.readFileSync(w.hook, 'utf8'), newer);
+});
+
+test('what a row may ask for: each refusal says why, and an unsupported platform has no state at all', (t) => {
+  const w = world(t, MINE);
+  w.recycle.turnOn();
+  listen(w);
+  const blocked = (extra) => w.recycle.rowState(row(extra)).blocked;
+  assert.equal(blocked(), null);
+  assert.match(blocked({ contextTokens: MIN_TOKENS - 1 }), /120k/);
+  assert.match(blocked({ contextTokens: null }), /120k/);
+  assert.match(blocked({ status: 'waiting' }), /answer/);
+  assert.match(blocked({ window: null }), /VS Code/);
+  assert.match(blocked({ sessionId: B }), /next start/, 'it does not listen');
+  assert.equal(blocked({ sessionId: B, status: 'busy' }), null, 'a busy one takes the request when its turn ends');
+  assert.match(blocked({ startedAt: Date.now() + 60000 }), /next start/, 'the mark is from an earlier process of this session');
+  const r = w.recycle.request(row({ status: 'waiting' }));
+  assert.deepEqual([r.ok, /answer/.test(r.message)], [false, true], 'the request checks for itself');
+  const mac = world(t, MINE, { supported: false });
+  assert.equal(mac.recycle.state(), null);
+  assert.equal(mac.recycle.rowState(row()), null);
+  assert.throws(() => mac.recycle.turnOn(), /Windows/);
+});
+
+test('a request shows on its row from the click to its end; a failure shows with its reason for half an hour', (t) => {
+  const w = world(t, MINE);
+  w.recycle.turnOn();
+  listen(w);
+  const r = w.recycle.request(row());
+  assert.equal(r.ok, true);
+  assert.equal(w.recycle.rowState(row()).phase, 'requested');
+  assert.deepEqual(w.recycle.request(row()).ok, false, 'one at a time');
+  assert.equal(w.recycle.requestOf(A).id, r.id);
+  w.recycle.sweep([row()], Date.now() + 61000);
+  const failed = w.recycle.rowState(row());
+  assert.deepEqual([failed.phase, failed.reason, failed.blocked], ['failed', 'the session did not take the request', null]);
+  assert.equal(w.recycle.rowState(row({ pid: process.ppid })).phase, null, 'another process of the session starts clean');
+  assert.equal(w.recycle.rowState(row(), Date.now() + 31 * 60000).phase, null);
+});
+
+test('a sweep ends the request of a dead process and cleans the folder it held', (t) => {
+  const w = world(t, MINE);
+  const store = hookApi.createStore(path.join(w.dataDir, 'recycle'), { patience: 0 });
+  const localFile = path.join(w.dir, 'p', '.claude', 'settings.local.json');
+  store.createRequest(A, { pid: DEAD });
+  store.setPhase(A, store.readRequest(A), 'compacting', {});
+  store.takeLock(localFile, { sessionId: A, pid: DEAD, normal: 'auto' }, 0);
+  store.setLimit(localFile, hookApi.LOW, false);
+  const now = Date.now();
+  w.recycle.sweep([], now);
+  assert.equal(store.readRequest(A).phase, 'failed');
+  assert.equal(store.readRequest(A).manual, false, 'nothing to restore into');
+  assert.equal(store.limitIn(localFile).value, 'auto', 'first the undo');
+  w.recycle.sweep([], now + 1000);
+  assert.equal(store.limitIn(localFile).value, 'auto', 'time for every session to load it');
+  w.recycle.sweep([], now + 4000);
+  assert.equal(fs.existsSync(localFile), false);
+  assert.equal(store.readLock(localFile), null);
+});
+
+test('a live session that did not compact in time keeps its checkpoint for a compact by hand', (t) => {
+  const w = world(t, MINE);
+  const store = hookApi.createStore(path.join(w.dataDir, 'recycle'), { patience: 0 });
+  store.createRequest(A, { pid: process.pid });
+  store.setPhase(A, store.readRequest(A), 'compacting', { checkpoint: 'x.md' });
+  w.recycle.sweep([row()], Date.now() + 6 * 60000);
+  const req = store.readRequest(A);
+  assert.deepEqual([req.phase, req.manual, req.reason], ['failed', true, 'the session did not compact']);
+});

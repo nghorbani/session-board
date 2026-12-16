@@ -27,7 +27,7 @@ shows background agents only, not the sessions you talk to.
   activity-bar badge counts the waiting ones.
 - **One line per session, its actions a click away.** A row is a light for its state, the
   title, the short name or id and the time. Steps, Details, Rename, Move to group, Lock, Mute,
-  Archive and End are under ⋯ at the end of the row or a right-click on it.
+  Recycle context, Archive and End are under ⋯ at the end of the row or a right-click on it.
 - **Groups of your own.** + group makes a group, and Move to group in a row's menu or a drag by
   the row's grip puts sessions from any window in it. Groups come first, above the window
   sections, and every window shows the same ones.
@@ -44,6 +44,9 @@ shows background agents only, not the sessions you talk to.
   or editor tab, and brings the right VS Code window to the front.
 - **Context at a glance.** A row shows how much of the context window the session has used
   once it nears the limit, in amber and then red; Details has the full count.
+- **Compact without losing the thread.** Recycle context on a row makes the session write a
+  checkpoint, compacts it in the same process and lets it go on with the next step, with one
+  click. It asks before the first use, because it adds a hook to your Claude Code settings.
 - **Your usage limits.** The 5-hour and 7-day windows sit at the top of the view with the time
   each one resets, next to the account the CLI is signed in with.
 - **A title that follows the work, shared with Claude Code.** Claude Code titles a session
@@ -117,6 +120,10 @@ output that Claude Code keeps in your user profile, and talks to nothing else. I
 credentials and sends nothing anywhere, with one exception you trigger yourself: ✎ passes a
 few KB of a session's prompts and last answer to the model through your own `claude`
 command, the way a prompt in that session would.
+
+The board changes Claude Code's settings only for Recycle context, and only after you turn it
+on: one hook in `~/.claude/settings.json`, and for some seconds per use a limit in the
+project's `.claude/settings.local.json`.
 
 Session Board is an independent project. It is not affiliated with or endorsed by Anthropic.
 

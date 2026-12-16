@@ -2072,6 +2072,84 @@ test('page (webview): a press on the bell of a row posts mute to the host and do
   await page.close();
 });
 
+// -- Recycle context -----------------------------------------------------------------------
+
+const recyclable = (id, title, extra) => row(id, title, 'idle', Object.assign({ contextTokens: 500000, recycle: { blocked: null, phase: null, reason: null } }, extra));
+const recycleLook = (page, id) => page.eval('(function () { var r = document.querySelector(' + JSON.stringify(rowSel(id)) + '); var b = r.querySelector(".hov .rec"); var p = r.querySelector(".rcy");'
+  + ' return { button: Boolean(b), label: b && b.getAttribute("aria-label"), phase: p && p.textContent, why: p && p.title, order: Array.prototype.map.call(r.querySelectorAll(".hov button"), function (x) { return x.className; }) }; })()');
+
+/** The look once it is as wanted: a message to the webview arrives a moment after it is posted. */
+async function recycleUntil(page, id, ok, what) {
+  const t0 = Date.now();
+  for (;;) {
+    const look = await recycleLook(page, id);
+    if (ok(look)) return look;
+    if (Date.now() - t0 > 5000) throw new Error('timed out waiting for ' + what + ': ' + JSON.stringify(look));
+    await sleep(40);
+  }
+}
+
+test('page (webview): Recycle context is on the row and in its menu where it would work; a press posts one message, does not open the session and shows the phases to the end', opts, async () => {
+  const snapOf = (recycle) => snapshotOf([recyclable(A, 'Spike', { recycle: Object.assign({ blocked: null, phase: null, reason: null }, recycle) })], { recycle: { on: true } });
+  const page = await openWebviewPage(snapOf());
+  await page.until((x) => x.rows.includes(A), 'the row');
+  let look = await recycleLook(page, A);
+  assert.deepEqual([look.button, look.label, look.phase, look.order], [true, 'Recycle context', null, ['rec', 'bell', 'arch']]);
+  assert.ok((await page.menu(A)).includes('recycle'));
+  await page.pointer(rowSel(A) + ' .rec');
+  look = await recycleLook(page, A);
+  assert.deepEqual([look.button, look.phase], [false, 'pausing…'], 'at once, and no second press');
+  assert.ok((await page.menu(A)).includes('recycle:off'));
+  for (const [phase, text] of [['saving', 'saving…'], ['compacting', 'compacting…']]) {
+    await page.host({ type: 'snapshot', data: snapOf({ phase }) });
+    await recycleUntil(page, A, (l) => l.phase === text && !l.button, text);
+  }
+  await page.host({ type: 'snapshot', data: snapOf() });
+  await recycleUntil(page, A, (l) => l.button && l.phase === null, 'the row as before');
+  const sent = (await page.sample()).posted.filter((m) => m.type === 'recycle' || m.type === 'open');
+  assert.deepEqual(sent, [{ type: 'recycle', sessionId: A }]);
+  await page.close();
+});
+
+test('page (webview): where it would not work there is no button, and the menu says why; a failure shows its reason and can be tried again', opts, async () => {
+  const snap = snapshotOf([recyclable(A, 'Small', { recycle: { blocked: 'its context is under 120k tokens', phase: null, reason: null } }),
+    recyclable(B, 'Failed', { pid: 200, recycle: { blocked: null, phase: 'failed', reason: 'the session did not compact' } })], { recycle: { on: true } });
+  const page = await openWebviewPage(snap);
+  await page.until((x) => x.rows.includes(B), 'the rows');
+  assert.equal((await recycleLook(page, A)).button, false);
+  assert.ok((await page.menu(A)).includes('recycle:off'));
+  const title = await page.eval('(function () { var r = document.querySelector(' + JSON.stringify(rowSel(A)) + '); openMenu(r, { right: 200, y: 50, top: 30 }); var t = document.querySelector("#menu [data-act=recycle]").title; closeMenu(false); return t; })()');
+  assert.equal(title, 'not now: its context is under 120k tokens');
+  const look = await recycleLook(page, B);
+  assert.deepEqual([look.button, look.phase, look.why], [true, 'not recycled', 'not recycled: the session did not compact']);
+  await page.close();
+});
+
+test('page (webview): while it is off a press only asks the host; a No leaves the row as it was, a refusal says why', opts, async () => {
+  const page = await openWebviewPage(snapshotOf([recyclable(A, 'Spike')], { recycle: { on: false } }));
+  await page.until((x) => x.rows.includes(A), 'the row');
+  await page.pointer(rowSel(A) + ' .rec');
+  assert.equal((await recycleLook(page, A)).phase, null, 'the question is open: nothing is recycled yet');
+  await page.host({ type: 'recycleResult', sessionId: A, ok: false, code: 'cancelled', message: '' });
+  await page.host({ type: 'recycleResult', sessionId: A, ok: false, code: 'blocked', message: 'it waits for your answer first' });
+  const s = await page.until((x) => x.notice !== null, 'the notice');
+  assert.equal(s.notice, 'not recycled: it waits for your answer first', 'the No before it gave none');
+  await page.close();
+});
+
+test('page: the browser page does not offer Recycle context, and neither does a platform without it', opts, async () => {
+  fake.snapshot = snapshotOf([recyclable(A, 'Spike')], { recycle: { on: true } });
+  const page = await openPage();
+  await page.until((x) => x.rows.includes(A), 'the row');
+  assert.equal((await recycleLook(page, A)).button, false);
+  assert.equal((await page.menu(A)).some((i) => i.startsWith('recycle')), false);
+  await page.close();
+  const mac = await openWebviewPage(snapshotOf([recyclable(A, 'Spike', { recycle: null })], { recycle: null }));
+  await mac.until((x) => x.rows.includes(A), 'the row');
+  assert.equal((await recycleLook(mac, A)).button, false);
+  await mac.close();
+});
+
 test('page (webview): the row of the session you are in is highlighted, as in Claude Code\'s list, and follows the host\'s activeSession; none when the host names none', opts, async () => {
   const page = await openWebviewPage(snapshotOf([
     row(A, 'Spike', 'idle', Object.assign({ activityAt: ago(1) }, win(1, 'alpha'))),

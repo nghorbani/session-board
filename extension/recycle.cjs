@@ -1,0 +1,190 @@
+'use strict';
+/*
+ * Recycle context, the board side: turns the hook on and off, says what a row may ask for, writes
+ * the request and ends one nobody will answer. The records and their rules are recycle-hook.cjs's.
+ *
+ *   turnOn  ──▶ hook.cjs copied to DATA_DIR/recycle ──▶ five entries in ~/.claude/settings.json
+ *   request ──▶ requests/<session>.json ──▶ the hook takes it from there
+ *   sweep   ──▶ at every poll: a request past its time fails, a folder left on our limit is cleaned
+ *
+ * The hook runs from the data folder, not from the extension's own, whose name changes with every
+ * version. Windows may run different versions side by side, so a board never replaces a newer hook.
+ */
+
+const fs = require('fs');
+const path = require('path');
+const { spawnSync } = require('child_process');
+const hookApi = require('./recycle-hook.cjs');
+
+const MIN_TOKENS = 120000;                    // the low limit compacts from about 67k on; below this a recycle gains little
+const FAILED_SHOWN_MS = 30 * 60 * 1000;
+const HOOK_SOURCE = path.join(__dirname, 'recycle-hook.cjs');
+
+/** The events the hook needs, with what each entry carries beside the command. `timeout` is in seconds. */
+const EVENTS = {
+  SessionStart: { hook: { timeout: 30 } },
+  FileChanged: { hook: { timeout: 30, asyncRewake: true } },                 // asyncRewake: exit 2 wakes an idle session
+  Stop: { hook: { timeout: 120 } },                                          // it may wait a minute for another session of the folder
+  ConfigChange: { matcher: 'local_settings', hook: { timeout: 30 } },
+  PreCompact: { matcher: 'auto', hook: { timeout: 30 } },
+};
+
+const versionOf = (text) => Number((/const HOOK_VERSION = (\d+);/.exec(text || '') || [])[1] || 0);
+
+function nodeOnPath() {
+  const r = spawnSync('node', ['--version'], { encoding: 'utf8', windowsHide: true, timeout: 10000 });
+  return r.status === 0 ? String(r.stdout).trim() : null;
+}
+
+function createRecycle(deps) {
+  const root = path.join(deps.dataDir, 'recycle');
+  const hookFile = path.join(root, 'hook.cjs');
+  const hookPath = hookFile.replace(/\\/g, '/');
+  const settingsFile = path.join(deps.claudeDir, 'settings.json');
+  const store = hookApi.createStore(root, { patience: 0 });                 // the extension host must not wait; the next poll tries again
+  const nodeVersion = deps.nodeVersion || nodeOnPath;
+  let cached = { key: null, on: false };
+
+  // -- on and off --------------------------------------------------------------------------
+
+  const isOurs = (h) => Boolean(h) && typeof h.command === 'string' && h.command.includes(hookPath);
+  const groupsOf = (settings, ev) => (settings.hooks && Array.isArray(settings.hooks[ev]) ? settings.hooks[ev] : []);
+  const hasOurs = (settings, ev) => groupsOf(settings, ev).some((g) => g && Array.isArray(g.hooks) && g.hooks.some(isOurs));
+
+  /** On means all five events: with a guard missing, other sessions of a folder would not be safe. */
+  function state() {
+    if (!deps.supported) return null;
+    let key = null;
+    try { const st = fs.statSync(settingsFile); key = st.mtimeMs + ':' + st.size; } catch (_) { /* no file: off */ }
+    if (key !== cached.key || key === null) {
+      let on = false;
+      try { const s = JSON.parse(fs.readFileSync(settingsFile, 'utf8')); on = Object.keys(EVENTS).every((ev) => hasOurs(s, ev)); } catch (_) { /* missing, or does not parse: off */ }
+      cached = { key, on };
+    }
+    return { on: cached.on };
+  }
+
+  /** Take our entries out, and only what becomes empty by that. */
+  function without(settings) {
+    for (const ev of Object.keys(settings.hooks || {})) {
+      if (!hasOurs(settings, ev)) continue;
+      const groups = [];
+      for (const g of settings.hooks[ev]) {
+        if (!g || !Array.isArray(g.hooks) || !g.hooks.some(isOurs)) { groups.push(g); continue; }
+        const rest = g.hooks.filter((h) => !isOurs(h));
+        if (rest.length) groups.push(Object.assign({}, g, { hooks: rest }));
+      }
+      if (groups.length) settings.hooks[ev] = groups; else delete settings.hooks[ev];
+    }
+    if (settings.hooks && !Object.keys(settings.hooks).length) delete settings.hooks;
+    return settings;
+  }
+
+  /** Change settings.json: a copy beside it first, the same formatting, and no write over a change made meanwhile. */
+  function editSettings(change) {
+    let file = settingsFile;
+    try { file = fs.realpathSync(settingsFile); } catch (_) { /* not there yet */ }   // a linked file stays a link
+    for (let i = 0; i < 5; i++) {
+      const before = store.readText(file);
+      let settings = {};
+      if (before !== null) {
+        try { settings = JSON.parse(before.replace(/^\uFEFF/, '')); } catch (_) { settings = null; }
+        if (!settings || typeof settings !== 'object' || Array.isArray(settings)) throw new Error(settingsFile + ' does not parse, so it was left as it is');
+      }
+      const text = hookApi.formatLike(before, change(settings));
+      if (text === before) return;
+      if (before !== null) fs.writeFileSync(settingsFile + '.bak-session-board', before);
+      if (store.writeText(file, text, () => store.readText(file) === before)) return;
+    }
+    throw new Error(settingsFile + ' keeps changing; try again');
+  }
+
+  function installHook() {
+    const own = fs.readFileSync(HOOK_SOURCE, 'utf8');
+    const there = store.readText(hookFile);
+    if (there !== own && versionOf(there) <= versionOf(own)) store.writeText(hookFile, own);
+  }
+  /** After an update of the board: the hook that is registered follows. */
+  function refreshHook() { if (deps.supported && state().on) installHook(); }
+
+  function turnOn() {
+    if (!deps.supported) throw new Error('Recycle context works on Windows only');
+    if (!nodeVersion()) throw new Error('Recycle context needs Node.js: `node` was not found on the PATH');
+    installHook();
+    editSettings((settings) => {
+      without(settings);
+      settings.hooks = settings.hooks || {};
+      for (const [ev, e] of Object.entries(EVENTS)) {
+        const group = Object.assign(e.matcher ? { matcher: e.matcher } : {}, { hooks: [Object.assign({ type: 'command', command: 'node "' + hookPath + '"' }, e.hook)] });
+        settings.hooks[ev] = (Array.isArray(settings.hooks[ev]) ? settings.hooks[ev] : []).concat([group]);
+      }
+      return settings;
+    });
+  }
+
+  function turnOff() {
+    if (requests().some((r) => hookApi.ACTIVE.has(r.req.phase))) return { ok: false, message: 'a session is being recycled right now; try again in a minute' };
+    editSettings(without);
+    fs.rmSync(path.join(root, 'listening'), { recursive: true, force: true });   // a watch may go with its hook: a session listens again after its next start
+    return { ok: true };
+  }
+
+  // -- requests ------------------------------------------------------------------------------
+
+  function requests() {
+    let names = [];
+    try { names = fs.readdirSync(path.join(root, 'requests')); } catch (_) { return []; }
+    return names.filter((n) => n.endsWith('.json')).map((n) => ({ id: n.slice(0, -5), req: store.readRequest(n.slice(0, -5)) })).filter((r) => r.req);
+  }
+
+  /** Whether the running process of a row watches for requests: its start left the mark, not an earlier run's. */
+  function listens(row) {
+    const since = store.listeningSince(row.sessionId);
+    return since !== null && since >= Number(row.startedAt || 0) - 1000;
+  }
+
+  /** Why this row cannot be recycled now, in words for its button and menu; null when it can. */
+  function blockedFor(row, on) {
+    if (!(Number(row.pid) > 0)) return 'the session does not run';
+    if (!row.window) return 'only for sessions in a VS Code window';
+    if (!(Number(row.contextTokens) >= MIN_TOKENS)) return 'its context is under 120k tokens';
+    if (row.status === 'waiting') return 'it waits for your answer first';
+    if (on && row.status !== 'busy' && !listens(row)) return 'it was open before this was turned on: from its next start, resume or compact on, or while it works';
+    return null;
+  }
+
+  function rowState(row, now) {
+    const st = state();
+    if (!st) return null;
+    const req = store.readRequest(row.sessionId);
+    const mine = req && Number(req.pid) === Number(row.pid);
+    const shown = mine && (hookApi.ACTIVE.has(req.phase) || (req.phase === 'failed' && (now || Date.now()) - req.failedAt < FAILED_SHOWN_MS));
+    return { blocked: blockedFor(row, st.on), phase: shown ? req.phase : null, reason: shown && req.phase === 'failed' ? req.reason || null : null };
+  }
+
+  function request(row) {
+    const st = state();
+    if (!st || !st.on) return { ok: false, code: 'off', message: 'Recycle context is turned off' };
+    const why = row ? blockedFor(row, true) : 'the session does not run';
+    if (why) return { ok: false, code: 'blocked', message: why };
+    const r = store.createRequest(row.sessionId, { pid: row.pid });
+    return r.ok ? r : { ok: false, code: r.code, message: 'it is being recycled already' };
+  }
+
+  /** `rows` are the running sessions as the poll read them. */
+  function sweep(rows, now) {
+    if (!deps.supported) return;
+    const busy = new Set(rows.filter((r) => r.status === 'busy').map((r) => r.sessionId));
+    for (const { id, req } of requests()) {
+      const alive = hookApi.pidAlive(req.pid);
+      const reason = hookApi.expired(req, { now, alive, busy: busy.has(id) });
+      if (!reason) continue;
+      try { store.setPhase(id, req, 'failed', { reason, manual: alive && req.phase === 'compacting' }); } catch (_) { /* the next poll tries again */ }
+    }
+    store.sweepLocks(now);
+  }
+
+  return { state, turnOn, turnOff, refreshHook, rowState, request, requestOf: store.readRequest, sweep };
+}
+
+module.exports = { createRecycle, MIN_TOKENS };

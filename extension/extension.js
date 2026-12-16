@@ -116,6 +116,7 @@ class BoardProvider {
       deliver: (sessionId, text, meta) => this.deliverToSession(sessionId, text, meta),
     });
     this.stepsPanels = new Map();   // sessionId -> panel, one per session
+    this.recycles = new Map();      // sessionId -> request id, for the requests made from this window
     this.htmlToPdf = pdf.htmlToPdf;        // the printer of the PDF export, and the search for the
     this.findPdfBrowser = pdf.findBrowser; // browser it prints with; a test puts its own here
   }
@@ -250,6 +251,7 @@ class BoardProvider {
         case 'retitle': if (core.UUID_RE.test(sid)) return await this.retitle(sid); return;
         case 'refreshUsage': return await this.refreshUsage(String(m.requestId || ''));
         case 'steps': if (core.UUID_RE.test(sid)) return await this.openSteps(sid); return;
+        case 'recycle': if (core.UUID_RE.test(sid)) return await this.recycle(sid); return;
         default: return;
       }
     } catch (e) {
@@ -359,6 +361,7 @@ class BoardProvider {
         this.updateBadge();
         this.notifier.observe(snap.sessions);
         this.keepCards(snap);
+        this.followRecycles(snap).catch((e) => this.log.error('recycle: ' + String((e && e.message) || e)));   // not awaited: a hand-over to another window takes seconds
       }
     } catch (e) {
       this.log.error('poll failed: ' + String((e && e.message) || e));
@@ -1092,6 +1095,73 @@ class BoardProvider {
     this.schedule(300);
   }
 
+  // -- recycle context -----------------------------------------------------------------------
+
+  /** Ask before the first use: the hook goes into the user's own settings.json. True when it is on. */
+  async turnOnRecycle() {
+    if (core.recycle.state() && core.recycle.state().on) return true;
+    const choice = await vscode.window.showInformationMessage('Turn on Recycle context?', {
+      modal: true,
+      detail: 'One click saves what a session is doing, compacts its context in the same process and lets it go on.\n\n'
+        + 'This adds a hook of the board to five events in your Claude Code settings.json (SessionStart, FileChanged, Stop, ConfigChange, PreCompact). '
+        + 'A copy of the file is kept beside it, and "Session Board: Turn Off Recycle Context" takes the hook out again.\n\n'
+        + 'Sessions that are open now can use it from their next start, resume or compact on, or while they work.',
+    }, 'Turn on');
+    if (choice !== 'Turn on') return false;
+    core.recycle.turnOn();
+    this.log.info('recycle context turned on');
+    return true;
+  }
+
+  /** The two commands. */
+  async setRecycle(on) {
+    try {
+      const r = on ? { ok: await this.turnOnRecycle() } : core.recycle.turnOff();
+      if (r.ok) vscode.window.showInformationMessage('Recycle context is ' + (on ? 'on.' : 'off.'));
+      else if (r.message) vscode.window.showWarningMessage('Recycle context was not turned off: ' + r.message);
+    } catch (e) {
+      vscode.window.showErrorMessage(String((e && e.message) || e));
+    }
+    this.schedule(300);
+  }
+
+  async recycle(sessionId) {
+    let result;
+    try {
+      result = await this.turnOnRecycle() ? core.recycle.request(this.sessionRow(sessionId)) : { ok: false, code: 'cancelled', message: '' };
+    } catch (e) {
+      result = { ok: false, code: 'error', message: String((e && e.message) || e) };
+    }
+    if (result.ok) this.recycles.set(sessionId, result.id);
+    this.log.info('recycle ' + sessionId + ': ' + (result.ok ? 'requested' : result.code + (result.message ? ' (' + result.message + ')' : '')));
+    this.post({ type: 'recycleResult', sessionId, ok: result.ok, code: result.code || '', message: result.message || '' });
+    this.schedule(300);
+  }
+
+  /** The requests made from this window, to their end. One that did not compact gets /compact into its chat box: the checkpoint comes back after that too. */
+  async followRecycles(snap) {
+    for (const [sessionId, id] of this.recycles) {
+      const req = core.recycle.requestOf(sessionId);
+      const row = snap.sessions.find((s) => s.sessionId === sessionId);
+      if (req && req.id === id && req.phase !== 'done' && req.phase !== 'failed') continue;
+      this.recycles.delete(sessionId);
+      if (!req || req.id !== id) continue;
+      const label = row ? (row.title || row.name) : sessionId.slice(0, 8);
+      if (req.phase === 'done') {
+        this.log.info('recycle ' + sessionId + ': done');
+        vscode.window.setStatusBarMessage('Recycled: ' + label, 5000);
+        continue;
+      }
+      this.log.warn('recycle ' + sessionId + ': ' + req.reason);
+      // Only into the process that was asked: a session that ended since is not opened again.
+      const sameProcess = Boolean(row) && Number(row.pid) === Number(req.pid);
+      const sent = req.manual && sameProcess ? await this.deliverToSession(sessionId, '/compact', { kind: 'recycle' }) : null;
+      vscode.window.showWarningMessage('Not recycled: ' + label + ' (' + req.reason + ').' + (!sent ? ''
+        : sent.ok ? ' Its checkpoint is saved and /compact is in its chat box: press Enter, then tell it to go on.'
+        : ' Its checkpoint is saved: run /compact in the session within ten minutes, then tell it to go on.'));
+    }
+  }
+
   /** ⤒ on a row, or a click on an archived live row: the transcript comes back and the session shows on the board again. */
   async unarchive(sessionId) {
     try {
@@ -1355,6 +1425,8 @@ function activate(context) {
       provider.post({ type: 'focusSearch' });
     }),
     vscode.commands.registerCommand('sessionBoard.refreshUsage', () => provider.refreshUsage()),
+    vscode.commands.registerCommand('sessionBoard.recycleOn', () => provider.setRecycle(true)),
+    vscode.commands.registerCommand('sessionBoard.recycleOff', () => provider.setRecycle(false)),
     vscode.window.registerUriHandler({ handleUri: (uri) => provider.handleUri(uri) }),
     vscode.window.onDidChangeWindowState(() => provider.beat()),   // the other boards learn about a focus change within a poll
     vscode.window.tabGroups.onDidChangeTabs(() => provider.postActive()),        // the row of the session you are in follows your tab
@@ -1367,6 +1439,7 @@ function activate(context) {
     vscode.window.showInformationMessage(
       'Session Board: listing and search work here, but the window mapping and ending sessions need Windows in this version; jumps copy the resume command instead.');
   }
+  try { core.recycle.refreshHook(); } catch (e) { log.warn('the Recycle context hook was not updated: ' + String((e && e.message) || e)); }
   provider.schedule(1500);
 }
 

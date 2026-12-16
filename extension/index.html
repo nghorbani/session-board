@@ -216,6 +216,8 @@
   .ctxn { flex: none; font-size: 11px; font-variant-numeric: tabular-nums; }
   .ctxn.warn { color: var(--warn); }
   .ctxn.crit { color: var(--crit); }
+  .rcy { flex: none; font-size: 11px; color: var(--busy); white-space: nowrap; }          /* being recycled: pausing, saving, compacting */
+  .rcy.failed { color: var(--crit); }
   @container (max-width: 340px) { .row .ctxn { display: none; } }   /* the number stays in the tooltip and the details */
   .mark { flex: none; display: inline-flex; width: 11px; color: var(--dim); }
   .mark svg { width: 11px; height: 11px; }
@@ -373,12 +375,14 @@ var TOKEN = tokenMeta ? tokenMeta.getAttribute('content') : '';
 
 var POLL_MS = 4000;
 var CONFIRM_MS = 3000;
+var RECYCLE_PENDING_MS = 10000; // a pressed Recycle shows as pausing until a snapshot carries its request, at most this long
 var MUTE_PENDING_MS = 10000;    // the bell keeps the flag it was clicked to until a snapshot agrees, at most this long
 var SEARCH_PAUSE_MS = 400;     // typing searches every session by title after this much quiet
 var ORDER_PENDING_MS = 10000;   // a lock change or a switch holds its result until a snapshot agrees, at most this long (a lock change of the browser page: counted from the moment its request leaves)
 var LOCK_REPLY_MS = 30000;      // the browser page gives a lock request this long for its answer; then the request has failed
 var GRIP = '<svg width="10" height="16" viewBox="0 0 10 16" aria-hidden="true"><circle cx="3" cy="3" r="1.25" fill="currentColor"/><circle cx="7" cy="3" r="1.25" fill="currentColor"/><circle cx="3" cy="8" r="1.25" fill="currentColor"/><circle cx="7" cy="8" r="1.25" fill="currentColor"/><circle cx="3" cy="13" r="1.25" fill="currentColor"/><circle cx="7" cy="13" r="1.25" fill="currentColor"/></svg>';
 var ARCHIVE_ICON = '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.8" y="2.6" width="12.4" height="3.2" rx=".8" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2.9 5.8v6.6a1 1 0 0 0 1 1h8.2a1 1 0 0 0 1-1V5.8M6.3 8.6h3.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>';
+var RECYCLE_ICON = '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.2 6.6A5.4 5.4 0 0 0 3.6 4.9M2.8 9.4a5.4 5.4 0 0 0 9.6 1.7" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M3.4 2.2v2.9h2.9M12.6 13.8v-2.9H9.7" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 var UNARCHIVE_ICON = '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.8" y="2.6" width="12.4" height="3.2" rx=".8" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2.9 5.8v6.6a1 1 0 0 0 1 1h8.2a1 1 0 0 0 1-1V5.8M8 12V8.2M6.2 9.9 8 8.1l1.8 1.8" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 var LOCK_ON = '<svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.2 7.2V5.1a2.8 2.8 0 0 1 5.6 0v2.1" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><rect x="3.4" y="7.2" width="9.2" height="6.4" rx="1.3" fill="currentColor"/></svg>';
 
@@ -394,6 +398,7 @@ var state = {
   lockEpoch: 0,                             // goes up when a lock request got no answer: what waited behind it is not sent
   pendingShow: null,                        // { show, until } from the auto | running | all switch until a snapshot agrees
   pendingArchive: Object.create(null),      // sessionId -> until: an ended row archived with ⤓ leaves at once
+  pendingRecycle: Object.create(null),      // sessionId -> until: asked to recycle, until a snapshot shows its request
   searchTimer: null,                        // the pause before typing runs the title search over every session
   drag: null,                               // { sid, key, over } while a handle is dragged; renders wait for dragend
   activeSid: null,                          // the session of the Claude Code tab you are in (the host says; the browser page never knows)
@@ -692,6 +697,8 @@ function statusLine(s, light, muted) {
   var by = archivedBy(s);
   if (by) line += ' · ' + ARCHIVED_WORDS[by];
   if (muted) line += ' · muted';
+  var rp = s.live === false ? null : recyclePhase(s);
+  if (rp) line += ' · ' + (rp === 'failed' ? 'not recycled: ' + (s.recycle.reason || 'unknown') : RECYCLE_WORDS[rp][1]);
   return line;
 }
 
@@ -702,6 +709,45 @@ function ctxNumber(s, limits, opts) {
   if (!lvl) return '';
   var pct = s.pct != null ? Math.round(s.pct) : Math.round(s.contextTokens / limits.compact * 100);
   return '<span class="ctxn ' + lvl + '" title="context ' + esc(fmtTokens(s.contextTokens)) + ' of ' + esc(fmtTokens(limits.compact)) + (lvl === 'crit' ? ', at the compact line' : ', past the save line') + '">' + pct + '%</span>';
+}
+
+/*
+ * Recycle context: the button on the row or its menu ──▶ state.pendingRecycle[sid] ──▶ host: asks before the
+ *    first use, then writes the request ──▶ the snapshot's s.recycle = { blocked, phase, reason } drives the row
+ *    phase requested (pausing…) ▶ saving… ▶ compacting… ▶ gone; failed shows why for half an hour
+ * The browser page has no host to ask and no settings to change, so it does not offer it.
+ */
+var RECYCLE_WORDS = {
+  requested: ['pausing…', 'recycling: it pauses after the command that runs'],
+  saving: ['saving…', 'recycling: it writes down what it is doing'],
+  compacting: ['compacting…', 'recycling: its context is compacted, then it goes on'],
+};
+function recycleOffered(s, opts) { return Boolean(vsapi && s.recycle && !opts.past && s.live !== false); }
+function recyclePhase(s) {
+  var p = s.recycle ? s.recycle.phase : null;
+  return p && p !== 'failed' ? p : state.pendingRecycle[s.sessionId] > Date.now() ? 'requested' : p;
+}
+function recycleHtml(s, opts) {
+  var p = opts.past ? null : recyclePhase(s);
+  if (!p) return '';
+  if (p === 'failed') return '<span class="rcy failed" title="' + esc('not recycled: ' + (s.recycle.reason || 'unknown')) + '">not recycled</span>';
+  return '<span class="rcy" title="' + esc(RECYCLE_WORDS[p][1]) + '">' + RECYCLE_WORDS[p][0] + '</span>';
+}
+function requestRecycle(sid) {
+  var s = rowById(sid);
+  if (!s || !recycleOffered(s, {}) || s.recycle.blocked || RECYCLE_WORDS[recyclePhase(s)]) return;
+  if (state.data && state.data.recycle && state.data.recycle.on) {                 // off: the host asks first, and the row waits for the answer
+    state.pendingRecycle[sid] = Date.now() + RECYCLE_PENDING_MS;
+    setTimeout(render, RECYCLE_PENDING_MS + 50);
+    render();
+  }
+  send({ type: 'recycle', sessionId: sid });
+}
+function onRecycleResult(r) {
+  if (r.ok) { state.pendingRecycle[r.sessionId] = Date.now() + RECYCLE_PENDING_MS; setTimeout(render, RECYCLE_PENDING_MS + 50); render(); return; }
+  delete state.pendingRecycle[r.sessionId];
+  if (r.code !== 'cancelled') notice('not recycled: ' + (r.message || 'unknown'));
+  render();
 }
 
 /** The folded-out details of a row: status, full id, agent, start, process, window, context, archive, transcript; a click on a value copies it. */
@@ -753,7 +799,7 @@ function nameHtml(n) {
  *   [grip on hover][light] title ............ [ctx%] [lock] [mute] cuvis-ai-8f  3m
  * The light's shape and colour carry the state; its label and the row's tooltip say it in words
  * and since when. The short name (else the first 8 characters of the id) copies on click. On
- * hover and on focus the time gives way to ⋯, and Mute and Archive show left of the name, over the marks; the
+ * hover and on focus the time gives way to ⋯, and Recycle, Mute and Archive show left of the name, over the marks; the
  * menu (⋯, a right-click, Shift+F10) holds the actions. A confirm for End or Archive takes the
  * place of the name and the time.
  */
@@ -793,7 +839,7 @@ function rowHtml(s, limits, opts) {
 
   var marks = (locked ? '<span class="mark lock" title="locked: it keeps its place, the others sort around it">' + LOCK_ON + '</span>' : '')
     + (muted ? '<span class="mark muted" title="muted: no notifications, not counted">' + BELL_OFF + '</span>' : '');
-  var tail, arch = '', bell = '';
+  var tail, arch = '', bell = '', rcyc = '';
   if (confirmLive(pe)) {
     tail = pe.archive
       ? '<button class="confirm" data-act="archive" title="press again to end this session and keep it off the board; Escape keeps it">Archive?</button>'
@@ -815,6 +861,10 @@ function rowHtml(s, limits, opts) {
       var waits = Boolean(pm && pm.until > Date.now());
       bell = '<button class="bell" data-act="' + (muted ? 'unmute' : 'mute') + '" tabindex="-1" aria-label="' + (muted ? 'Unmute' : 'Mute') + '"' + (waits ? ' aria-disabled="true"' : '')
         + ' title="' + (muted ? 'unmute: notify and count this session again' : 'mute: no notifications and no count for this session') + '">' + (muted ? BELL : BELL_OFF) + '</button>';
+    }
+    // Recycle context, only where a press would work: the menu's entry says why when it would not
+    if (recycleOffered(s, opts) && !s.recycle.blocked && !RECYCLE_WORDS[recyclePhase(s)] && !(pe && pe.kind === 'pending')) {
+      rcyc = '<button class="rec" data-act="recycle" tabindex="-1" aria-label="Recycle context" title="recycle context: it saves what it is doing, compacts and goes on">' + RECYCLE_ICON + '</button>';
     }
     var age = note ? '<span class="age note' + (flashing ? '' : ' busy') + '">' + esc(note) + '</span>' : '<span class="age">' + esc(fmtAge(rowMinutes(s))) + '</span>';
     var short = shortName(s);
@@ -838,7 +888,7 @@ function rowHtml(s, limits, opts) {
     + '<span class="light ' + light + '" role="img" aria-label="' + esc(statusWords(s, light)) + '" title="' + esc(line) + '"></span>'
     + '<span class="' + h.cls + '">' + (opts.past ? markQuery(h.text, opts.query) : esc(h.text)) + '</span>'
     + (opts.tag ? '<span class="wtag" title="' + esc('VS Code window ' + opts.tag) + '">' + esc(opts.tag) + '</span>' : '')
-    + ctxNumber(s, limits, opts) + marks + '<span class="tail">' + (bell || arch ? '<span class="hov">' + bell + arch + '</span>' : '') + tail + '</span>'
+    + (recycleHtml(s, opts) || ctxNumber(s, limits, opts)) + marks + '<span class="tail">' + (rcyc || bell || arch ? '<span class="hov">' + rcyc + bell + arch + '</span>' : '') + tail + '</span>'
     + '<span class="sr" id="' + esc(stId) + '">' + esc(line) + '</span>'
     + '</div>'
     + (pe && pe.kind === 'error' ? '<div class="rowerr">' + esc(pe.message || 'failed') + '</div>' : '')
@@ -1504,6 +1554,11 @@ function menuItems(s, o) {
     items.push(isMuted(s)
       ? { act: 'unmute', label: 'Unmute', disabled: busy, title: 'notify and count this session again' }
       : { act: 'mute', label: 'Mute', disabled: busy, title: 'no notifications and no count for this session' });
+    if (recycleOffered(s, o)) {
+      var running = RECYCLE_WORDS[recyclePhase(s)];
+      items.push({ act: 'recycle', label: running ? 'Recycling…' : 'Recycle context', disabled: ending || Boolean(running || s.recycle.blocked),
+        title: running ? running[1] : s.recycle.blocked ? 'not now: ' + s.recycle.blocked : 'it saves what it is doing, compacts its context and goes on, in the same process' });
+    }
   }
   items.push(SEP);
   if (o.ended && !s.archived) items.push({ act: 'archivepast', label: 'Archive', title: 'off the board, and the transcript moves to the board\'s archive, so Claude Code\'s list drops it too (Unarchive in the search brings it back)' });
@@ -1627,6 +1682,7 @@ function runAction(act, sid, payload, fromMenu) {
   if (act === 'unarchive') { requestUnarchive(sid); return; }
   if (act === 'retitle') { requestRetitle(sid); return; }
   if (act === 'mute' || act === 'unmute') { requestMute(sid, act === 'mute'); return; }
+  if (act === 'recycle') { requestRecycle(sid); return; }
   if (act === 'end' || act === 'archive') { startConfirm(sid, act === 'archive', fromMenu); return; }
 }
 
@@ -2532,6 +2588,10 @@ function onSnapshot(data) {
     var live = (data.sessions || []).filter(function (s) { return s.sessionId === sid; })[0];
     if (!live || Boolean(live.muted) === pm.muted || pm.until <= Date.now()) delete state.pendingMute[sid];
   });
+  Object.keys(state.pendingRecycle).forEach(function (sid) {
+    var live = (data.sessions || []).filter(function (s) { return s.sessionId === sid; })[0];
+    if (!live || !live.recycle || RECYCLE_WORDS[live.recycle.phase] || state.pendingRecycle[sid] <= Date.now()) delete state.pendingRecycle[sid];
+  });
   render();
   notifyFresh(data.sessions || []);
 }
@@ -2716,6 +2776,7 @@ if (vsapi) {
     else if (m.type === 'unarchiveResult') onUnarchiveResult(m);
     else if (m.type === 'retitleResult') onRetitleResult(m);
     else if (m.type === 'muteResult') onMuteResult(m);
+    else if (m.type === 'recycleResult') onRecycleResult(m);
     else if (m.type === 'showModeResult') onShowModeResult(m);
     else if (m.type === 'archivePastResult') onArchivePastResult(m);
     else if (m.type === 'locksResult') onLocksResult(m);
