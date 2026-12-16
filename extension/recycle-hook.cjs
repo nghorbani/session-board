@@ -8,6 +8,7 @@
  *   requests/<session>.<id>.taken   left by the one hook run that took the request
  *   listening/<session>.json     { at }: this session's start named its request file to watch
  *   locks/<hash>.json            the settings file of one project folder, while a limit of ours is in it
+ *   locks/<hash>.json.busy       someone takes, undoes or releases that lock right now
  *   seen/<session>               the last limit the session's own ConfigChange hook saw
  *   checkpoints/<session>/*.md
  *
@@ -28,7 +29,6 @@
  */
 
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 
@@ -36,7 +36,6 @@ const HOOK_VERSION = 1;                        // a board only replaces an insta
 const VAR = 'CLAUDE_CODE_AUTO_COMPACT_WINDOW';
 const LOW = '100001';                          // Claude Code takes 100000 and up; the odd number is ours, so a limit the user set is never taken for it
 const UNDO = 'auto';
-const UNDO_AGAIN = '';                         // means the same; writing the same value twice would be no change to reload
 const SESSION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ACTIVE = new Set(['requested', 'saving', 'compacting']);
 
@@ -46,6 +45,7 @@ const WAKE_MS = 20 * 1000;                     // a session told to save is busy
 const COMPACTING_MS = 5 * 60 * 1000;
 const LOCK_STALE_MS = 3 * 60 * 1000;
 const LOCK_WAIT_MS = 60 * 1000;                // for another session of the folder, which needs about 15 s
+const BUSY_STALE_MS = 30 * 1000;               // one step on a lock takes milliseconds, a few seconds when Windows refuses a write
 const RELOAD_MS = 10 * 1000;
 const SETTLE_MS = 3 * 1000;                    // between the undo and taking the key out, so every session has loaded the undo
 const MANUAL_MS = 10 * 60 * 1000;
@@ -96,12 +96,15 @@ function formatLike(before, o) {
   return before !== null && /\r\n/.test(before) ? text.replace(/\n/g, '\r\n') : text;
 }
 
-/** Why an active request is over without a result, or null while it may still get one. `status` is the session's as the board reads it. */
+/**
+ * Why an active request is over without a result, or null while it may still get one. `status` is the
+ * session's as the board reads it: undefined when it is not among the running ones, 'unknown' after a failed poll.
+ */
 function expired(req, o) {
   if (!req || !ACTIVE.has(req.phase)) return null;
   if (!o.alive) return 'the session ended';
   const age = o.now - Number((req.times && req.times[req.phase]) || req.at || 0);
-  if (req.phase === 'requested') return age > PICKUP_MS && o.status !== 'busy' && o.status !== 'waiting' ? 'the session did not take the request' : null;
+  if (req.phase === 'requested') return age > PICKUP_MS && (o.status === 'idle' || o.status === undefined) ? 'the session did not take the request' : null;
   if (req.phase === 'saving') {                // no hook runs when the user stops a turn, so an idle session is the only sign of it
     if (age > WAKE_MS && o.status === 'idle') return 'it was interrupted while it saved';
     return age > SAVING_MS ? 'the session wrote no checkpoint within an hour' : null;
@@ -136,15 +139,17 @@ function createStore(root, opts) {
   function readJson(file) {
     try { const o = JSON.parse(readText(file)); return o && typeof o === 'object' ? o : null; } catch (_) { return null; }
   }
-  /** To a temp name and then a rename, so no reader meets half a file. `check` runs last before the rename and can call it off. */
+  /** To a temp name and then a rename, so no reader meets half a file. `check` runs right before every try of the rename and can call it off. */
   function writeText(file, text, check) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const tmp = file + '.tmp-' + process.pid + '-' + crypto.randomBytes(4).toString('hex');
     try {
       fs.writeFileSync(tmp, text);
-      if (check && !check()) { fs.unlinkSync(tmp); return false; }
-      retry(() => fs.renameSync(tmp, file));
-      return true;
+      return retry(() => {
+        if (check && !check()) { fs.unlinkSync(tmp); return false; }
+        fs.renameSync(tmp, file);
+        return true;
+      });
     } catch (e) {
       try { fs.unlinkSync(tmp); } catch (_) { /* never written */ }
       throw e;
@@ -242,34 +247,78 @@ function createStore(root, opts) {
     throw new Error('.claude/settings.local.json of the project keeps changing');
   }
 
-  /** The folder's lock for this session, or null when another session holds it for longer than `waitMs`. */
+  /**
+   * Taking, undoing and releasing a lock each read it and the settings, then write both, and the
+   * hooks and boards of several windows do so at once: one at a time per folder, under a mark file.
+   * Throws EBUSY when another one is at it (the hook waits some seconds, the board comes back).
+   */
+  function exclusively(lock, fn) {
+    const busy = lock + '.busy', token = process.pid + '-' + crypto.randomBytes(4).toString('hex');
+    const mark = () => { try { return createOnly(busy, token); } catch (e) { if (e.code === 'EPERM' || e.code === 'EACCES') return false; throw e; } };   // Windows, while the last one is being removed
+    for (let i = 0; !mark(); i++) {
+      let age = 0;
+      try { age = Date.now() - fs.statSync(busy).mtimeMs; } catch (_) { /* just gone */ }
+      if (age > BUSY_STALE_MS) {                                 // left by a crash; of two that see it, one rename succeeds
+        const old = busy + '.old-' + token;
+        try { fs.renameSync(busy, old); fs.unlinkSync(old); } catch (_) { /* the other one has it */ }
+        continue;
+      }
+      if (i >= patience * 2) throw Object.assign(new Error('the settings of this folder are in use'), { code: 'EBUSY' });
+      sleep(50);
+    }
+    try { return fn(); } finally { if (readText(busy) === token) unlink(busy); }
+  }
+  /** Run `fn` while the folder still belongs to this very lock; false when it does not any more. */
+  function owning(lock, fn) {
+    return exclusively(lockFile(lock.localFile), () => {
+      const now = readLock(lock.localFile);
+      if (!now || now.sessionId !== lock.sessionId || now.at !== lock.at) return false;
+      fn();
+      return true;
+    });
+  }
+
+  /** The folder's lock for this session, or null when others hold it for longer than `waitMs`. */
   function takeLock(localFile, rec, waitMs) {
-    const until = Date.now() + waitMs;
+    const until = Date.now() + waitMs, file = lockFile(localFile);
     for (;;) {
-      const now = limitIn(localFile);
-      // the low limit without a lock is left over; `auto` may be the user's own and goes back as it was
-      const lock = Object.assign({ at: Date.now(), localFile, existed: now.existed, before: now.value === LOW ? undefined : now.value }, rec);
-      if (createOnly(lockFile(localFile), JSON.stringify(lock))) return lock;
-      sweepLock(lockFile(localFile), Date.now());
+      let lock = null;
+      try {
+        lock = exclusively(file, () => {
+          sweep(file, Date.now());
+          if (readText(file) !== null) return null;
+          const now = limitIn(localFile);
+          // the low limit without a lock is left over; `auto` may be the user's own and goes back as it was
+          const mine = Object.assign({ at: Date.now(), localFile, existed: now.existed, before: now.value === LOW ? undefined : now.value }, rec);
+          writeJson(file, mine);
+          return mine;
+        });
+      } catch (e) { if (e.code !== 'EBUSY') throw e; }
+      if (lock) return lock;
       if (Date.now() >= until) return null;
       sleep(250);
     }
   }
-
-  /** The key out, then the lock: in this order nobody takes the folder while a value of ours is in it. Nothing when another session has it by now. */
-  function releaseLock(lock) {
-    const now = readLock(lock.localFile);
-    if (!now || now.sessionId !== lock.sessionId || now.at !== lock.at) return;
+  const lowerLimit = (lock) => owning(lock, () => setLimit(lock.localFile, LOW, lock.existed));
+  /** `value` is the limit from before; undefined takes the key out for the moment. */
+  const undoLimit = (lock, value) => owning(lock, () => {
+    setLimit(lock.localFile, value, lock.existed);
+    writeJson(lockFile(lock.localFile), Object.assign(lock, { undoneAt: Date.now() }));
+  });
+  /** The key out, then the lock: in this order nobody takes the folder while a value of ours is in it. */
+  function release(lock) {
     setLimit(lock.localFile, lock.before, lock.existed);
     unlink(lockFile(lock.localFile));
   }
+  const releaseLock = (lock) => owning(lock, () => release(lock));
 
   /**
    * A lock whose owner is gone, or that is older than any cycle: first the undo, for every session
    * that caught the low limit, and some seconds later the key and the lock. Returns 'undone',
    * 'released' or null. The board calls it at its poll, the hook at every session start.
    */
-  function sweepLock(file, now) {
+  function sweepLock(file, now) { return readText(file) === null ? null : exclusively(file, () => sweep(file, now)); }
+  function sweep(file, now) {
     const lock = readJson(file);
     if (!lock || !lock.localFile) {                              // cut off while it was written: it would keep every reload of the folder out
       try { if (now - fs.statSync(file).mtimeMs > LOCK_STALE_MS) unlink(file); } catch (_) { /* no lock */ }
@@ -283,7 +332,7 @@ function createStore(root, opts) {
       return 'undone';
     }
     if (now - lock.undoneAt < SETTLE_MS) return null;
-    releaseLock(lock);
+    release(lock);
     return 'released';
   }
   function sweepLocks(now) {
@@ -315,7 +364,7 @@ function createStore(root, opts) {
   }
 
   return { root, requestFile, seenFile, lockFile, readText, writeText, readRequest, createRequest, takeRequest, setPhase, markListening, listeningSince,
-    readLock, limitIn, setLimit, takeLock, releaseLock, sweepLock, sweepLocks, unlink, log, prune };
+    readLock, limitIn, setLimit, takeLock, lowerLimit, undoLimit, releaseLock, sweepLock, sweepLocks, unlink, log, prune };
 }
 
 // -- the checkpoint ----------------------------------------------------------------------------
@@ -367,7 +416,8 @@ function restoreText(file) {
   const fits = text.length <= INLINE_MAX;
   return '[Session Board] The user had this context compacted. '
     + (fits ? 'Below is the checkpoint' : 'Read the file ' + file + ' first. It is the checkpoint')
-    + ' you wrote right before. Where the summary above differs from it, the checkpoint is right; it also goes before any other notice about restoring a checkpoint. '
+    + ' you wrote for it. Where the summary above differs from it, the checkpoint is right; it also goes before any other notice about restoring a checkpoint. '
+    + 'What was done or said after the checkpoint is only in the summary, and that goes first. '
     + 'Continue at the first step left, without asking whether to continue. If what is left is a question to the user, ask it again and wait.'
     + (fits ? '\n\n' + text : '');
 }
@@ -419,12 +469,22 @@ function handle(input, store, env) {
     } while (Date.now() < until);
     return false;
   };
-  const putBack = (lock, value) => {
-    store.setLimit(localFile, value, lock.existed);
-    store.writeText(store.lockFile(localFile), JSON.stringify(Object.assign(lock, { undoneAt: Date.now() })));
-    const ok = waitSeen(value, RELOAD_MS / 2);
+  /**
+   * The limit from before, and whether the session has loaded it. `again`: it is in the file already
+   * and was not loaded, so the key goes out first, because the same text would be no change.
+   */
+  const putBack = (lock, again) => {
+    let ok = true;
+    for (const value of again ? [undefined, lock.normal] : [lock.normal]) {
+      store.unlink(store.seenFile(id));
+      store.undoLimit(lock, value);
+      ok = waitSeen(value === undefined ? null : value, RELOAD_MS / 2);
+    }
     store.log(id, 'limit back' + (ok ? '' : ', reload not seen'));
+    return ok;
   };
+  /** The end of a cycle. While the session still has the low limit, the lock and the undo stay for a sweep: it may load it yet. */
+  const finish = (lock, low) => { if (!low || putBack(lock, Boolean(lock.undoneAt))) store.releaseLock(lock); };
 
   if (ev === 'ConfigChange') {
     if (input.source && input.source !== 'local_settings') return null;
@@ -440,7 +500,7 @@ function handle(input, store, env) {
   if (ev === 'PreCompact') {
     if (input.trigger !== 'auto') return null;
     const lock = store.readLock(localFile);
-    if (mine(lock) && !subagent) { putBack(lock, lock.normal); return null; }
+    if (mine(lock) && !subagent) { putBack(lock, false); return null; }
     if (limit !== LOW || (!subagent && contextTokens(input.transcript_path) >= STUCK_TOKENS)) return null;
     store.log(id, 'automatic compact blocked' + (subagent ? ' (subagent)' : ''));
     return { tell: 'this compact is for another session of the folder' };
@@ -454,16 +514,16 @@ function handle(input, store, env) {
     store.markListening(id);
     if (input.source === 'compact') {
       const lock = store.readLock(localFile);
-      if (mine(lock)) {
-        if (limit === LOW) putBack(lock, lock.normal === UNDO ? UNDO_AGAIN : lock.normal);   // the undo before the compact did not get through
-        store.releaseLock(lock);
-      }
+      if (mine(lock)) finish(lock, limit === LOW);               // low still: the undo before the compact did not get through
       const byHand = req && req.phase === 'failed' && req.manual && Date.now() - req.failedAt < MANUAL_MS;
       if (req && req.checkpoint && (req.phase === 'compacting' || byHand)) {
         out.additionalContext = restoreText(req.checkpoint);
         store.setPhase(id, req, 'done', { manual: false });
       }
-    } else store.prune(Date.now());
+    } else {
+      if (req && ACTIVE.has(req.phase)) store.setPhase(id, req, 'failed', { manual: false, reason: 'the session was restarted' });   // it was for the process before this one
+      store.prune(Date.now());
+    }
     const file = store.lockFile(localFile);
     if (store.sweepLock(file, Date.now()) === 'undone') { sleep(SETTLE_MS + 200); store.sweepLock(file, Date.now()); }
     return { print: JSON.stringify({ hookSpecificOutput: out }) };
@@ -497,10 +557,10 @@ function handle(input, store, env) {
       lock = store.takeLock(localFile, { sessionId: id, pid: req.pid, normal }, LOCK_WAIT_MS);
       if (!lock) { store.setPhase(id, req, 'failed', { checkpoint, manual: true, reason: 'another session of this folder was being recycled for too long' }); return null; }
       store.unlink(store.seenFile(id));
-      store.setLimit(localFile, LOW, lock.existed);
+      store.lowerLimit(lock);
       if (!waitSeen(LOW, RELOAD_MS)) throw new Error('the session did not reload its settings');
     } catch (e) {
-      try { if (lock) { putBack(lock, normal); store.releaseLock(lock); } } catch (_) { /* the lock stays, and a sweep finishes it */ }
+      try { if (lock) finish(lock, true); } catch (_) { /* the lock stays, and a sweep finishes it */ }
       store.setPhase(id, req, 'failed', { checkpoint, manual: true, reason: String(e.message || e) });
       return null;
     }
@@ -509,7 +569,7 @@ function handle(input, store, env) {
   }
   if (req.phase === 'compacting') {                              // a whole turn went by without a compact
     const lock = store.readLock(localFile);
-    if (mine(lock)) { putBack(lock, lock.normal); store.releaseLock(lock); }
+    if (mine(lock)) finish(lock, limit === LOW);
     store.setPhase(id, req, 'failed', { manual: true, reason: 'the session did not compact' });
   } else if (req.phase === 'failed' && req.manual) store.setPhase(id, req, 'failed', { manual: false });   // it went on working: the checkpoint is out of date
   return null;

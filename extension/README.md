@@ -282,7 +282,8 @@ the window. Without the setting the row shows the token count only.
 ## Recycle context
 
 For a session in a VS Code window with more than 120k tokens of context, busy or idle, that is
-not waiting for an answer. Windows only; it needs Node.js on the PATH.
+not waiting for an answer. Windows only; it needs Node.js on the PATH and Claude Code 2.1.322
+or newer.
 
 **Turning it on.** The first click asks. It adds one hook to five events in
 `~/.claude/settings.json` (SessionStart, FileChanged, Stop, ConfigChange, PreCompact) and

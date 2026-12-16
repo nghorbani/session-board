@@ -222,9 +222,10 @@ installed.
 - `recycle-hook.test.cjs`: `recycle-hook.cjs` as a child process with an event on stdin, over a temp
   data folder and project folder: every phase, a checkpoint that is missing, cut or long, the
   settings file byte for byte the same afterwards, the guards for other sessions and for
-  subagents, two sessions in one folder, and the cleanup after a dead process.
+  subagents, six processes that want one folder, and the cleanup after a dead process.
 - `recycle.test.cjs`: `recycle.cjs`: on and off in a `settings.json` with the user's own hooks, the
   installed hook and its version, what blocks a row, expiry and the sweep.
+- `recycle-core.test.cjs`: `recycle` on the snapshot and its rows, and a failed poll that ends no request.
 - `recycle-host.test.cjs`: the `recycle` message, the question before the first use, the requests of
   a window followed to their end, and `/compact` only into the process that was asked.
 - `steps-host.test.cjs`: the Steps panel of `extension.js` against the fake `vscode`: one panel
@@ -647,7 +648,8 @@ real `claude` call; new page behaviour gets a scripted snapshot in the page suit
     exit 0 and a line in `recycle\hook.log`.
   - One lock per project folder, from the low limit until the key is out again. A lock whose
     process is gone, or older than 3 minutes, is cleaned by the board's poll and by the next
-    session that starts in the folder, so it does not depend on the board.
+    session that starts in the folder, so it does not depend on the board. Every step that reads
+    and then writes a lock runs alone per folder (`exclusively()`).
   - The registered hook is a copy in `DATA_DIR\recycle\hook.cjs`, because the extension's folder
     name changes with every version. Raise `HOOK_VERSION` when the hook changes: a board only
     replaces a copy of the same or a lower version.

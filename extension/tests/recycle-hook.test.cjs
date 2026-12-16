@@ -243,13 +243,15 @@ test('a settings file that does not parse stays as it is, and the request fails 
   assert.equal(w.store.readLock(w.localFile), null);
 });
 
-test('a session that does not reload its settings: the limit goes back and the request fails', async (t) => {
+test('a session that does not reload its settings: the undo goes into the file, the request fails, and a sweep takes the key out', async (t) => {
   const w = world(t);
   w.click();
   await w.hook('FileChanged', { file_path: w.store.requestFile(A) });
   const r = await w.hook('Stop', { last_assistant_message: message(BODY) });   // nobody answers
   assert.equal(r.code, 0);
   assert.equal(w.phase(), 'failed');
+  assert.equal(w.limit(), 'auto', 'it may still load the low one late, and then this');
+  w.store.sweepLocks(Date.now() + 4 * 60000);
   assert.equal(w.read(), null);
 });
 
@@ -289,14 +291,113 @@ test('a long checkpoint goes by its path: a hook text is cut at 10,000 character
   assert.ok(ctx.includes(w.store.readRequest(A).checkpoint));
 });
 
-test('the early undo did not get through: the session start after the compact undoes the limit again', async (t) => {
+for (const own of [undefined, '500000']) {
+  test('the early undo did not get through: the session start after the compact undoes the limit again' + (own ? ', to its own ' + own : ''), async (t) => {
+    const text = own ? JSON.stringify({ env: { [VAR]: own } }, null, 2) + '\n' : null;
+    const w = world(t, text === null ? undefined : text);
+    w.click();
+    await w.hook('FileChanged', { file_path: w.store.requestFile(A) });
+    await w.answer(() => w.hook('Stop', { last_assistant_message: message(BODY) }, { env: own }));
+    await w.hook('PreCompact', { trigger: 'auto' }, { env: LOW });              // nobody answers: the session kept the low limit
+    const r = await w.answer(() => w.hook('SessionStart', { source: 'compact' }, { env: LOW }));
+    assert.deepEqual(r.limits.slice(0, 2), [undefined, own || 'auto'], 'out and in again: the same value once more would be no change to load');
+    assert.equal(w.read(), text);
+    assert.equal(w.phase(), 'done');
+    assert.equal(w.store.readLock(w.localFile), null);
+  });
+}
+
+test('the undo is never seen: the checkpoint comes back, and the folder stays locked with the undo in the file until a sweep', async (t) => {
   const w = world(t);
   await w.toCompacting();
-  await w.hook('PreCompact', { trigger: 'auto' }, { env: LOW });              // nobody answers: the session kept the low limit
-  const r = await w.answer(() => w.hook('SessionStart', { source: 'compact' }, { env: LOW }));
-  assert.ok(r.limits.includes(''), 'a second value that also means none: the same one again would be no change');
+  await w.hook('PreCompact', { trigger: 'auto' }, { env: LOW });
+  const r = await w.hook('SessionStart', { source: 'compact' }, { env: LOW });
+  assert.ok(JSON.parse(r.out).hookSpecificOutput.additionalContext.includes(BODY));
+  assert.equal(w.limit(), 'auto');
+  assert.equal(w.store.readLock(w.localFile).sessionId, A);
+  w.store.sweepLocks(Date.now() + 4 * 60000);
   assert.equal(w.read(), null);
-  assert.equal(w.phase(), 'done');
+  assert.equal(w.store.readLock(w.localFile), null);
+});
+
+test('a request for an earlier process of the session is over when it starts again: no board has to be there', async (t) => {
+  const w = world(t);
+  w.click(A, DEAD);
+  await w.hook('SessionStart', { source: 'resume' });
+  assert.deepEqual([w.phase(), w.reason()], ['failed', 'the session was restarted']);
+  const r = await w.hook('Stop', { last_assistant_message: 'Done.' });
+  assert.equal(r.code, 0, 'its next turn ends as always');
+});
+
+test('what was done or said after the checkpoint goes before it', async (t) => {
+  const w = world(t);
+  await w.toCompacting();
+  await w.answer(() => w.hook('Stop', { last_assistant_message: 'Did step three.' }, { env: LOW }));   // a whole turn without a compact
+  const ctx = JSON.parse((await w.hook('SessionStart', { source: 'compact' })).out).hookSpecificOutput.additionalContext;
+  assert.match(ctx, /after the checkpoint is only in the summary, and that goes first/);
+});
+
+test('a settings change between the comparison and the write is kept: Windows may refuse the first rename for a while', (t) => {
+  const w = world(t, { env: { KEEP: '1' } });
+  const store = hookApi.createStore(w.root, { patience: 5 });
+  const rename = fs.renameSync;
+  let refused = 0;
+  t.after(() => { fs.renameSync = rename; });
+  fs.renameSync = (from, to) => {
+    if (to === w.localFile && !refused++) {
+      fs.writeFileSync(w.localFile, JSON.stringify({ env: { KEEP: '1' }, permissions: { allow: ['Bash(ls)'] } }, null, 2));
+      throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+    }
+    return rename(from, to);
+  };
+  store.setLimit(w.localFile, LOW, true);
+  const s = JSON.parse(w.read());
+  assert.deepEqual([s.permissions, s.env], [{ allow: ['Bash(ls)'] }, { KEEP: '1', [VAR]: LOW }]);
+});
+
+test('six processes want one folder at once: one holds it at a time, and the limit from before comes back', async (t) => {
+  const text = JSON.stringify({ env: { [VAR]: '500000' } }, null, 2) + '\n';
+  const w = world(t, text);
+  const worker = path.join(w.dir, 'worker.cjs');
+  const held = path.join(w.dir, 'held');
+  fs.writeFileSync(worker, `
+    const fs = require('fs');
+    const [hook, root, file, held, n] = process.argv.slice(2);
+    const store = require(hook).createStore(root);
+    const id = n.repeat(8) + '-2222-4333-8444-555555555555';
+    for (let i = 0; i < 4; i++) {
+      const lock = store.takeLock(file, { sessionId: id, pid: process.pid, normal: '500000' }, 60000);
+      if (!lock) throw new Error('no lock');
+      if (lock.before !== '500000') throw new Error('before is ' + lock.before);
+      fs.writeFileSync(held, n, { flag: 'wx' });                 // fails when another one is in here too
+      store.lowerLimit(lock);
+      store.undoLimit(lock, '500000');
+      fs.unlinkSync(held);
+      store.releaseLock(lock);
+    }`);
+  const runs = await Promise.all(['1', '2', '3', '4', '5', '6'].map((n) => new Promise((resolve) => {
+    const p = spawn(process.execPath, [worker, HOOK, w.root, w.localFile, held, n]);
+    let err = '';
+    p.stderr.on('data', (d) => { err += d; });
+    p.on('close', (code) => resolve(code === 0 ? 'ok' : err));
+  })));
+  assert.deepEqual(runs, ['ok', 'ok', 'ok', 'ok', 'ok', 'ok']);
+  assert.equal(w.read(), text);
+  assert.deepEqual(fs.readdirSync(path.join(w.root, 'locks')), []);
+});
+
+test('a folder someone is at right now is left alone; a mark left by a crash does not block it for good', (t) => {
+  const w = world(t);
+  const lock = w.store.takeLock(w.localFile, { sessionId: A, pid: process.pid, normal: 'auto' }, 0);
+  const busy = w.store.lockFile(w.localFile) + '.busy';
+  fs.writeFileSync(busy, 'x');
+  assert.throws(() => w.store.releaseLock(lock), { code: 'EBUSY' });
+  assert.equal(w.store.readLock(w.localFile).sessionId, A);
+  const old = new Date(Date.now() - 60000);
+  fs.utimesSync(busy, old, old);
+  w.store.releaseLock(lock);
+  assert.equal(w.store.readLock(w.localFile), null);
+  assert.equal(fs.existsSync(busy), false);
 });
 
 test('other sessions in the folder keep their limit: both of our values are blocked, everything else loads', async (t) => {
@@ -422,5 +523,6 @@ test('expiry, as the board runs it: each phase has its own limit, and a dead pro
   assert.equal(why(at('compacting', 2 * 60000)), null);
   assert.match(why(at('compacting', 5 * 60000 + 1)), /did not compact/);
   assert.match(why(at('compacting', 1000), { alive: false }), /ended/);
+  for (const phase of ['requested', 'saving']) assert.equal(why(at(phase, 120000), { status: 'unknown' }), null, 'a poll that failed says nothing about it');
   assert.equal(why(at('done', 99999999), { alive: false }), null);
 });

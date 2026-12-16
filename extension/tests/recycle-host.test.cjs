@@ -27,6 +27,7 @@ function fakeRecycle(o) {
 function start(o, rows) {
   const recycle = fakeRecycle(o);
   const b = boot({ recycle }, { last: snap(rows || [row()]) });
+  vscode.__extensions['anthropic.claude-code'] = { packageJSON: { version: (o && o.claude) || '2.1.347' } };
   b.provider.schedule = () => {};
   const delivered = [];
   b.provider.deliverToSession = async (id, text) => { delivered.push([id, text]); return o && o.delivery ? o.delivery : { ok: true }; };
@@ -56,6 +57,14 @@ test('the first click on a session that was open before: it is on now, and the m
   assert.deepEqual(results(b.posted).pop(), { type: 'recycleResult', sessionId: A, ok: false, code: 'turned-on', message: '' }, 'not shown as a failure');
   await b.provider.onMessage({ type: 'recycle', sessionId: A });
   assert.equal(results(b.posted).pop().code, 'later', 'on already: a plain refusal');
+});
+
+test('an older Claude Code: not turned on, and the reason names the version it needs', async () => {
+  const b = start({ on: false, claude: '2.1.300' });
+  vscode.__answer = 'Turn on';
+  await b.provider.onMessage({ type: 'recycle', sessionId: A });
+  assert.deepEqual(b.recycle.calls, []);
+  assert.match(results(b.posted).pop().message, /Claude Code 2\.1\.322/);
 });
 
 test('a refusal and a failed turn-on reach the page with their reason', async () => {

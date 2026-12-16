@@ -2625,7 +2625,7 @@ async function snapshot(opts) {
   const liveRuns = aliveRuns();
   reconcileKept(kept, rows, liveRuns, liveIds, archived, claude, index);
   notesStore.pruneDead(liveIds, index, transcriptGone);
-  recycle.sweep(rows, now);
+  recycle.sweep(stale ? null : rows, now);   // the rows of an earlier poll say nothing about who is idle now
 
   const windows = new Map();
   for (const r of rows) {

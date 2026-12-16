@@ -48,7 +48,7 @@ function createRecycle(deps) {
 
   // -- on and off --------------------------------------------------------------------------
 
-  const isOurs = (h) => Boolean(h) && typeof h.command === 'string' && h.command.includes(hookPath);
+  const isOurs = (h) => Boolean(h) && Array.isArray(h.args) && h.args.includes(hookPath);
   const groupsOf = (settings, ev) => (settings.hooks && Array.isArray(settings.hooks[ev]) ? settings.hooks[ev] : []);
   const hasOurs = (settings, ev) => groupsOf(settings, ev).some((g) => g && Array.isArray(g.hooks) && g.hooks.some(isOurs));
 
@@ -116,7 +116,7 @@ function createRecycle(deps) {
       without(settings);
       settings.hooks = settings.hooks || {};
       for (const [ev, e] of Object.entries(EVENTS)) {
-        const group = Object.assign(e.matcher ? { matcher: e.matcher } : {}, { hooks: [Object.assign({ type: 'command', command: 'node "' + hookPath + '"' }, e.hook)] });
+        const group = Object.assign(e.matcher ? { matcher: e.matcher } : {}, { hooks: [Object.assign({ type: 'command', command: 'node', args: [hookPath] }, e.hook)] });   // args: started without a shell, whatever the path holds
         settings.hooks[ev] = (Array.isArray(settings.hooks[ev]) ? settings.hooks[ev] : []).concat([group]);
       }
       return settings;
@@ -172,13 +172,13 @@ function createRecycle(deps) {
     return r.ok ? r : { ok: false, code: r.code, message: 'it is being recycled already' };
   }
 
-  /** `rows` are the running sessions as the poll read them. */
+  /** `rows` are the running sessions as the poll read them, null when it could not. */
   function sweep(rows, now) {
     if (!deps.supported) return;
-    const status = new Map(rows.map((r) => [r.sessionId, r.status]));
+    const status = new Map((rows || []).map((r) => [r.sessionId, r.status]));
     for (const { id, req } of requests()) {
       const alive = hookApi.pidAlive(req.pid);
-      const reason = hookApi.expired(req, { now, alive, status: status.get(id) });
+      const reason = hookApi.expired(req, { now, alive, status: rows ? status.get(id) : 'unknown' });
       if (!reason) continue;
       try { store.setPhase(id, req, 'failed', { reason, manual: alive && req.phase === 'compacting' }); } catch (_) { /* the next poll tries again */ }
     }

@@ -1100,6 +1100,7 @@ class BoardProvider {
   /** Ask before the first use: the hook goes into the user's own settings.json. True when it is on. */
   async turnOnRecycle() {
     if (core.recycle.state() && core.recycle.state().on) return true;
+    if (!this.claudeHandOverOk()) throw new Error('Recycle context needs Claude Code ' + BoardProvider.STEER_MIN_CLAUDE_VERSION + ' or newer in this window');
     const choice = await vscode.window.showInformationMessage('Turn on Recycle context?', {
       modal: true,
       detail: 'One click saves what a session is doing, compacts its context in the same process and lets it go on.\n\n'

@@ -38,7 +38,7 @@ test('turning on adds the five events next to the user\'s own hooks and keeps a 
   w.recycle.turnOn();
   assert.deepEqual(w.recycle.state(), { on: true });
   const s = w.json();
-  const ours = (ev) => s.hooks[ev].flatMap((g) => g.hooks).filter((h) => h.command.includes('recycle/hook.cjs'));
+  const ours = (ev) => w.json().hooks[ev].flatMap((g) => g.hooks).filter((h) => (h.args || []).some((a) => a.includes('recycle/hook.cjs')));
   for (const ev of EVENTS) assert.equal(ours(ev).length, 1, ev);
   assert.equal(s.hooks.Stop[0].hooks[0].command, 'node mine.cjs', 'the user\'s hook stays first');
   assert.equal(ours('FileChanged')[0].asyncRewake, true, 'this is what wakes an idle session');
@@ -46,10 +46,25 @@ test('turning on adds the five events next to the user\'s own hooks and keeps a 
   assert.equal(fs.readFileSync(w.file + '.bak-session-board', 'utf8'), MINE);
   assert.equal(fs.readFileSync(w.hook, 'utf8'), fs.readFileSync(path.join(__dirname, '..', 'recycle-hook.cjs'), 'utf8'));
   w.recycle.turnOn();
-  assert.equal(ours('Stop').length, 1, 'twice is once');
+  for (const ev of EVENTS) assert.equal(ours(ev).length, 1, 'twice is once: ' + ev);
   assert.deepEqual(w.recycle.turnOff(), { ok: true });
   assert.equal(w.read(), MINE);
   assert.deepEqual(w.recycle.state(), { on: false });
+});
+
+test('a data folder with a space, an umlaut and a $ in its path: the entry runs the hook, without a shell in between', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-recycle-path-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const dataDir = path.join(dir, 'dev$HOME ü');
+  const w = world(t, MINE, { dataDir });
+  w.recycle.turnOn();
+  assert.deepEqual(w.recycle.state(), { on: true });
+  const h = w.json().hooks.SessionStart.flatMap((g) => g.hooks).find((x) => x.args);
+  const r = require('child_process').spawnSync(h.command, h.args, { encoding: 'utf8', input: JSON.stringify({ session_id: A, hook_event_name: 'SessionStart', source: 'startup', cwd: dir }) });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(fs.existsSync(path.join(dataDir, 'recycle', 'listening', A + '.json')));
+  w.recycle.turnOff();
+  assert.equal(w.read(), MINE);
 });
 
 test('no settings file yet: on writes one, off leaves an empty object', (t) => {
@@ -160,6 +175,8 @@ test('a session stopped while it saves gives its request up, so its next task do
   store.setPhase(A, store.readRequest(A), 'saving', {});
   w.recycle.sweep([row({ status: 'busy' })], Date.now() + 30000);
   assert.equal(store.readRequest(A).phase, 'saving');
+  w.recycle.sweep(null, Date.now() + 30000);
+  assert.equal(store.readRequest(A).phase, 'saving', 'a failed poll: nobody knows whether it is idle');
   w.recycle.sweep([row()], Date.now() + 30000);
   assert.deepEqual([store.readRequest(A).phase, store.readRequest(A).manual], ['failed', false]);
 });
