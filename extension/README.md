@@ -302,8 +302,8 @@ changed files added. The last five of each session are kept in
 `%LOCALAPPDATA%\SessionBoard\recycle\checkpoints` for a month.
 
 **When it does not work**, the row says "not recycled" and why. If the checkpoint was saved but
-the session did not compact, the board puts `/compact` into its chat box: press Enter, and the
-checkpoint comes back after that compact too.
+the session did not compact, the board puts `/compact` into its chat box: press Enter within ten
+minutes, and the checkpoint comes back after that compact too.
 
 A session that runs with all hooks disabled is not protected from the lower limit in those two
 seconds. Commands a session has already sent in one go all finish before it can pause.

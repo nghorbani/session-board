@@ -19,6 +19,7 @@ const hookApi = require('./recycle-hook.cjs');
 const MIN_TOKENS = 120000;                    // the low limit compacts from about 67k on; below this a recycle gains little
 const FAILED_SHOWN_MS = 30 * 60 * 1000;
 const HOOK_SOURCE = path.join(__dirname, 'recycle-hook.cjs');
+const LATER = 'it was open before this was turned on: from its next start, resume or compact on, or while it works';
 
 /** The events the hook needs, with what each entry carries beside the command. `timeout` is in seconds. */
 const EVENTS = {
@@ -149,7 +150,7 @@ function createRecycle(deps) {
     if (!row.window) return 'only for sessions in a VS Code window';
     if (!(Number(row.contextTokens) >= MIN_TOKENS)) return 'its context is under 120k tokens';
     if (row.status === 'waiting') return 'it waits for your answer first';
-    if (on && row.status !== 'busy' && !listens(row)) return 'it was open before this was turned on: from its next start, resume or compact on, or while it works';
+    if (on && row.status !== 'busy' && !listens(row)) return LATER;
     return null;
   }
 
@@ -166,7 +167,7 @@ function createRecycle(deps) {
     const st = state();
     if (!st || !st.on) return { ok: false, code: 'off', message: 'Recycle context is turned off' };
     const why = row ? blockedFor(row, true) : 'the session does not run';
-    if (why) return { ok: false, code: 'blocked', message: why };
+    if (why) return { ok: false, code: why === LATER ? 'later' : 'blocked', message: why };
     const r = store.createRequest(row.sessionId, { pid: row.pid });
     return r.ok ? r : { ok: false, code: r.code, message: 'it is being recycled already' };
   }
@@ -174,10 +175,10 @@ function createRecycle(deps) {
   /** `rows` are the running sessions as the poll read them. */
   function sweep(rows, now) {
     if (!deps.supported) return;
-    const busy = new Set(rows.filter((r) => r.status === 'busy').map((r) => r.sessionId));
+    const status = new Map(rows.map((r) => [r.sessionId, r.status]));
     for (const { id, req } of requests()) {
       const alive = hookApi.pidAlive(req.pid);
-      const reason = hookApi.expired(req, { now, alive, busy: busy.has(id) });
+      const reason = hookApi.expired(req, { now, alive, status: status.get(id) });
       if (!reason) continue;
       try { store.setPhase(id, req, 'failed', { reason, manual: alive && req.phase === 'compacting' }); } catch (_) { /* the next poll tries again */ }
     }

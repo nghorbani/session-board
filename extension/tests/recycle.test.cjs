@@ -153,6 +153,25 @@ test('a request shows on its row from the click to its end; a failure shows with
   assert.equal(w.recycle.rowState(row(), Date.now() + 31 * 60000).phase, null);
 });
 
+test('a session stopped while it saves gives its request up, so its next task does not end with a checkpoint', (t) => {
+  const w = world(t, MINE);
+  const store = hookApi.createStore(path.join(w.dataDir, 'recycle'), { patience: 0 });
+  store.createRequest(A, { pid: process.pid });
+  store.setPhase(A, store.readRequest(A), 'saving', {});
+  w.recycle.sweep([row({ status: 'busy' })], Date.now() + 30000);
+  assert.equal(store.readRequest(A).phase, 'saving');
+  w.recycle.sweep([row()], Date.now() + 30000);
+  assert.deepEqual([store.readRequest(A).phase, store.readRequest(A).manual], ['failed', false]);
+});
+
+test('a session that does not listen yet is told apart from one that cannot be recycled', (t) => {
+  const w = world(t, MINE);
+  w.recycle.turnOn();
+  assert.equal(w.recycle.request(row()).code, 'later');
+  listen(w);
+  assert.equal(w.recycle.request(row({ status: 'waiting' })).code, 'blocked');
+});
+
 test('a sweep ends the request of a dead process and cleans the folder it held', (t) => {
   const w = world(t, MINE);
   const store = hookApi.createStore(path.join(w.dataDir, 'recycle'), { patience: 0 });

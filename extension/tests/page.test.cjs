@@ -2131,9 +2131,10 @@ test('page (webview): while it is off a press only asks the host; a No leaves th
   await page.pointer(rowSel(A) + ' .rec');
   assert.equal((await recycleLook(page, A)).phase, null, 'the question is open: nothing is recycled yet');
   await page.host({ type: 'recycleResult', sessionId: A, ok: false, code: 'cancelled', message: '' });
+  await page.host({ type: 'recycleResult', sessionId: A, ok: false, code: 'turned-on', message: '' });
   await page.host({ type: 'recycleResult', sessionId: A, ok: false, code: 'blocked', message: 'it waits for your answer first' });
   const s = await page.until((x) => x.notice !== null, 'the notice');
-  assert.equal(s.notice, 'not recycled: it waits for your answer first', 'the No before it gave none');
+  assert.equal(s.notice, 'not recycled: it waits for your answer first', 'the two before it gave none');
   await page.close();
 });
 

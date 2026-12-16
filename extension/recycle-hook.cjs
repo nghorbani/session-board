@@ -42,6 +42,7 @@ const ACTIVE = new Set(['requested', 'saving', 'compacting']);
 
 const PICKUP_MS = 60 * 1000;                   // an idle session that listens takes a request within a second or two
 const SAVING_MS = 60 * 60 * 1000;              // the pause waits for the command that runs
+const WAKE_MS = 20 * 1000;                     // a session told to save is busy within a few seconds
 const COMPACTING_MS = 5 * 60 * 1000;
 const LOCK_STALE_MS = 3 * 60 * 1000;
 const LOCK_WAIT_MS = 60 * 1000;                // for another session of the folder, which needs about 15 s
@@ -49,7 +50,8 @@ const RELOAD_MS = 10 * 1000;
 const SETTLE_MS = 3 * 1000;                    // between the undo and taking the key out, so every session has loaded the undo
 const MANUAL_MS = 10 * 60 * 1000;
 const STUCK_TOKENS = 300000;
-const INLINE_MAX = 8000;                       // Claude Code cuts a hook text at 10,000 characters
+const INLINE_MAX = 9000;                       // Claude Code cuts a hook text at 10,000 characters
+const FACTS_MIN = 400;                         // what the board adds to a checkpoint gives way to it, down to this
 const CHECKPOINTS_KEPT = 5;
 const PRUNE_MS = 30 * 24 * 60 * 60 * 1000;
 const LOG_MAX = 256 * 1024;
@@ -94,13 +96,16 @@ function formatLike(before, o) {
   return before !== null && /\r\n/.test(before) ? text.replace(/\n/g, '\r\n') : text;
 }
 
-/** Why an active request is over without a result, or null while it may still get one. */
+/** Why an active request is over without a result, or null while it may still get one. `status` is the session's as the board reads it. */
 function expired(req, o) {
   if (!req || !ACTIVE.has(req.phase)) return null;
   if (!o.alive) return 'the session ended';
   const age = o.now - Number((req.times && req.times[req.phase]) || req.at || 0);
-  if (req.phase === 'requested') return age > PICKUP_MS && !o.busy ? 'the session did not take the request' : null;
-  if (req.phase === 'saving') return age > SAVING_MS ? 'the session wrote no checkpoint within an hour' : null;
+  if (req.phase === 'requested') return age > PICKUP_MS && o.status !== 'busy' && o.status !== 'waiting' ? 'the session did not take the request' : null;
+  if (req.phase === 'saving') {                // no hook runs when the user stops a turn, so an idle session is the only sign of it
+    if (age > WAKE_MS && o.status === 'idle') return 'it was interrupted while it saved';
+    return age > SAVING_MS ? 'the session wrote no checkpoint within an hour' : null;
+  }
   return age > COMPACTING_MS ? 'the session did not compact' : null;
 }
 
@@ -242,8 +247,8 @@ function createStore(root, opts) {
     const until = Date.now() + waitMs;
     for (;;) {
       const now = limitIn(localFile);
-      const ours = now.value === LOW || now.value === UNDO || now.value === UNDO_AGAIN;   // left over from a cycle nobody cleaned up
-      const lock = Object.assign({ at: Date.now(), localFile, existed: now.existed, before: ours ? undefined : now.value }, rec);
+      // the low limit without a lock is left over; `auto` may be the user's own and goes back as it was
+      const lock = Object.assign({ at: Date.now(), localFile, existed: now.existed, before: now.value === LOW ? undefined : now.value }, rec);
       if (createOnly(lockFile(localFile), JSON.stringify(lock))) return lock;
       sweepLock(lockFile(localFile), Date.now());
       if (Date.now() >= until) return null;
@@ -251,8 +256,10 @@ function createStore(root, opts) {
     }
   }
 
-  /** The key out, then the lock: in this order nobody takes the folder while a value of ours is in it. */
+  /** The key out, then the lock: in this order nobody takes the folder while a value of ours is in it. Nothing when another session has it by now. */
   function releaseLock(lock) {
+    const now = readLock(lock.localFile);
+    if (!now || now.sessionId !== lock.sessionId || now.at !== lock.at) return;
     setLimit(lock.localFile, lock.before, lock.existed);
     unlink(lockFile(lock.localFile));
   }
@@ -264,7 +271,11 @@ function createStore(root, opts) {
    */
   function sweepLock(file, now) {
     const lock = readJson(file);
-    if (!lock || !lock.localFile || (pidAlive(lock.pid) && now - lock.at < LOCK_STALE_MS)) return null;
+    if (!lock || !lock.localFile) {                              // cut off while it was written: it would keep every reload of the folder out
+      try { if (now - fs.statSync(file).mtimeMs > LOCK_STALE_MS) unlink(file); } catch (_) { /* no lock */ }
+      return null;
+    }
+    if (pidAlive(lock.pid) && now - lock.at < LOCK_STALE_MS) return null;
     if (!lock.undoneAt) {
       const cur = limitIn(lock.localFile).value;
       if (cur === LOW) setLimit(lock.localFile, lock.normal || UNDO, lock.existed);
@@ -320,7 +331,7 @@ function cutCheckpoint(message) {
 }
 
 function git(cwd, args) {
-  try { return require('child_process').execFileSync('git', args, { cwd, encoding: 'utf8', timeout: 4000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch (_) { return ''; }
+  try { return require('child_process').execFileSync('git', args, { cwd, encoding: 'utf8', timeout: 4000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }).trimEnd(); } catch (_) { return ''; }
 }
 
 /** What the board can tell for sure, under what the session wrote. */
@@ -341,7 +352,9 @@ function saveCheckpoint(root, id, body, input) {
   const dir = path.join(root, 'checkpoints', id);
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, new Date().toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-') + '.md');
-  fs.writeFileSync(file, body + '\n\n## Recorded by the board\n' + factsOf(input) + '\n');
+  const head = body + '\n\n## Recorded by the board\n', facts = factsOf(input);
+  const room = Math.max(FACTS_MIN, INLINE_MAX - head.length - 10);
+  fs.writeFileSync(file, head + (facts.length > room ? facts.slice(0, room) + ' ...' : facts) + '\n');
   for (const old of fs.readdirSync(dir).filter((n) => n.endsWith('.md')).sort().slice(0, -CHECKPOINTS_KEPT)) {
     try { fs.unlinkSync(path.join(dir, old)); } catch (_) { /* next time */ }
   }
@@ -381,11 +394,19 @@ function contextTokens(file) {
 
 // -- the hook ------------------------------------------------------------------------------------
 
+/** The project's settings file. A linked one is its target: the link stays, and projects that share a file share its lock. */
+function settingsFileOf(project) {
+  let dir = path.join(project, '.claude');
+  try { dir = fs.realpathSync(dir); } catch (_) { try { dir = path.join(fs.realpathSync(project), '.claude'); } catch (_2) { /* as given */ } }
+  const file = path.join(dir, 'settings.local.json');
+  try { return fs.realpathSync(file); } catch (_) { return file; }
+}
+
 /** One event. Returns { tell } (exit 2: the session reads it, or the event is blocked), { print } (stdout) or nothing. */
 function handle(input, store, env) {
   const id = input.session_id, ev = input.hook_event_name, subagent = Boolean(input.agent_id);
   // the settings belong to the project folder; `cwd` follows every cd of the session
-  const localFile = path.join(env.CLAUDE_PROJECT_DIR || input.cwd || '.', '.claude', 'settings.local.json');
+  const localFile = settingsFileOf(env.CLAUDE_PROJECT_DIR || input.cwd || '.');
   const limit = env[VAR];
   const mine = (lock) => Boolean(lock && lock.sessionId === id);
 

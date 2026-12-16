@@ -164,6 +164,8 @@ test('the project folder counts, not the folder the session has moved to', async
 for (const [name, text] of [
   ['two spaces', JSON.stringify({ permissions: { allow: ['Bash(ls)'] }, env: { KEEP: '1' } }, null, 2) + '\n'],
   ['tabs, CRLF, no end of line', JSON.stringify({ a: { b: [1, 2] } }, null, '\t').replace(/\n/g, '\r\n')],
+  ['a limit set to auto', JSON.stringify({ env: { [VAR]: 'auto' } }, null, 2) + '\n'],
+  ['a limit set to nothing', JSON.stringify({ env: { [VAR]: '' } }, null, 2) + '\n'],
   ['a limit of its own', JSON.stringify({ env: { [VAR]: '500000', KEEP: '1' } }, null, 2) + '\n'],
 ]) {
   test('the settings file is byte for byte the same afterwards: ' + name, async (t) => {
@@ -179,6 +181,42 @@ for (const [name, text] of [
     assert.equal(w.read(), text);
   });
 }
+
+test('a linked settings file stays a link, and two projects that share it share the lock', async (t) => {
+  const w = world(t);
+  const shared = path.join(w.dir, 'shared.json');
+  const text = JSON.stringify({ env: { KEEP: '1' } }, null, 2) + '\n';
+  fs.writeFileSync(shared, text);
+  try { fs.symlinkSync(shared, w.localFile, 'file'); } catch (e) { if (e.code === 'EPERM') return t.skip('this Windows account may not make links'); throw e; }
+  w.click();
+  await w.hook('FileChanged', { file_path: w.store.requestFile(A) });
+  await w.answer(() => w.hook('Stop', { last_assistant_message: message(BODY) }));
+  assert.equal(w.limit(), LOW);
+  assert.equal(w.store.readLock(shared).sessionId, A);
+  await w.answer(() => w.hook('PreCompact', { trigger: 'auto' }, { env: LOW }));
+  await w.hook('SessionStart', { source: 'compact' }, { env: 'auto' });
+  assert.ok(fs.lstatSync(w.localFile).isSymbolicLink());
+  assert.equal(fs.readFileSync(shared, 'utf8'), text);
+});
+
+test('a checkpoint of the asked length always comes back as text, however many files are changed', async (t) => {
+  const w = world(t);
+  const git = (...a) => require('child_process').execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: w.project, stdio: 'pipe' });
+  git('init', '-q', '-b', 'main');
+  fs.writeFileSync(path.join(w.project, 'a.txt'), 'one');
+  git('add', '.');
+  git('commit', '-qm', 'x');
+  fs.writeFileSync(path.join(w.project, 'a.txt'), 'two');
+  for (let i = 0; i < 25; i++) fs.writeFileSync(path.join(w.project, 'long-name-'.repeat(12) + i + '.txt'), '');
+  const body = BODY + '\n' + 'detail '.repeat(970);
+  await w.toCompacting(A, { last_assistant_message: message(body), background_tasks: Array.from({ length: 10 }, () => ({ description: 'x'.repeat(500) })) });
+  const saved = fs.readFileSync(w.store.readRequest(A).checkpoint, 'utf8');
+  assert.ok(saved.includes('\n M a.txt\n'), 'the first line of git status keeps its leading space: changed, not staged');
+  await w.answer(() => w.hook('PreCompact', { trigger: 'auto' }, { env: LOW }));
+  const ctx = JSON.parse((await w.hook('SessionStart', { source: 'compact' }, { env: 'auto' })).out).hookSpecificOutput.additionalContext;
+  assert.ok(ctx.includes(body.trim()), 'no file to read, so no question for a permission');
+  assert.ok(ctx.length < 10000, String(ctx.length));
+});
 
 test('no checkpoint in the message: asked once more, then failed, and the limit is never touched', async (t) => {
   const w = world(t);
@@ -333,6 +371,23 @@ test('its process died on the low limit: the next session that starts in the fol
   assert.equal(fs.existsSync(lock), false);
 });
 
+test('a lock that nobody can read is removed once it is old, and one that was taken over is not released by its earlier owner', (t) => {
+  const w = world(t);
+  const file = w.store.lockFile(w.localFile);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, '');
+  w.store.sweepLocks(Date.now());
+  assert.ok(fs.existsSync(file), 'it may be in the making');
+  w.store.sweepLocks(Date.now() + 4 * 60000);
+  assert.equal(fs.existsSync(file), false);
+  const first = w.store.takeLock(w.localFile, { sessionId: A, pid: process.pid, normal: 'auto' }, 0);
+  fs.writeFileSync(file, JSON.stringify(Object.assign({}, first, { sessionId: B })));
+  w.store.setLimit(w.localFile, LOW, false);
+  w.store.releaseLock(first);
+  assert.equal(w.limit(), LOW);
+  assert.equal(w.store.readLock(w.localFile).sessionId, B);
+});
+
 test('a live owner is left alone at a session start', async (t) => {
   const w = world(t);
   await w.toCompacting();
@@ -355,12 +410,15 @@ test('five checkpoints are kept per session, the newest ones', async (t) => {
 test('expiry, as the board runs it: each phase has its own limit, and a dead process ends every one', () => {
   const now = 10000000;
   const at = (phase, ago, extra) => Object.assign({ phase, pid: process.pid, at: now - ago, times: { [phase]: now - ago } }, extra);
-  const why = (r, o) => hookApi.expired(r, Object.assign({ now, alive: true, busy: false }, o));
+  const why = (r, o) => hookApi.expired(r, Object.assign({ now, alive: true, status: 'idle' }, o));
   assert.equal(why(at('requested', 30000)), null);
   assert.match(why(at('requested', 61000)), /did not take/);
-  assert.equal(why(at('requested', 61000), { busy: true }), null, 'a busy one takes it when its turn ends');
-  assert.equal(why(at('saving', 30 * 60000)), null, 'a running command may take long');
-  assert.match(why(at('saving', 61 * 60000)), /checkpoint/);
+  assert.equal(why(at('requested', 61000), { status: 'busy' }), null, 'a busy one takes it when its turn ends');
+  assert.equal(why(at('requested', 61000), { status: 'waiting' }), null, 'and so does one that waits for a permission in that turn');
+  assert.equal(why(at('saving', 30 * 60000), { status: 'busy' }), null, 'a running command may take long');
+  assert.equal(why(at('saving', 5000)), null, 'it may just be waking up');
+  assert.match(why(at('saving', 21000)), /interrupted/, 'idle while it should save: the user stopped it');
+  assert.match(why(at('saving', 61 * 60000), { status: 'busy' }), /checkpoint/);
   assert.equal(why(at('compacting', 2 * 60000)), null);
   assert.match(why(at('compacting', 5 * 60000 + 1)), /did not compact/);
   assert.match(why(at('compacting', 1000), { alive: false }), /ended/);

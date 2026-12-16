@@ -1127,8 +1127,14 @@ class BoardProvider {
 
   async recycle(sessionId) {
     let result;
+    const row = this.sessionRow(sessionId);
+    const wasOn = Boolean(core.recycle.state() && core.recycle.state().on);
     try {
-      result = await this.turnOnRecycle() ? core.recycle.request(this.sessionRow(sessionId)) : { ok: false, code: 'cancelled', message: '' };
+      result = await this.turnOnRecycle() ? core.recycle.request(row) : { ok: false, code: 'cancelled', message: '' };
+      if (!wasOn && result.code === 'later') {                  // the usual first click: turned on as asked, and not a failure
+        vscode.window.showInformationMessage('Recycle context is on. ' + (row.title || row.name) + ' was open before, so it can use it from its next start, resume or compact on, or while it works.');
+        result = { ok: false, code: 'turned-on', message: '' };
+      }
     } catch (e) {
       result = { ok: false, code: 'error', message: String((e && e.message) || e) };
     }
@@ -1157,7 +1163,7 @@ class BoardProvider {
       const sameProcess = Boolean(row) && Number(row.pid) === Number(req.pid);
       const sent = req.manual && sameProcess ? await this.deliverToSession(sessionId, '/compact', { kind: 'recycle' }) : null;
       vscode.window.showWarningMessage('Not recycled: ' + label + ' (' + req.reason + ').' + (!sent ? ''
-        : sent.ok ? ' Its checkpoint is saved and /compact is in its chat box: press Enter, then tell it to go on.'
+        : sent.ok ? ' Its checkpoint is saved and /compact is in its chat box: press Enter within ten minutes, then tell it to go on.'
         : ' Its checkpoint is saved: run /compact in the session within ten minutes, then tell it to go on.'));
     }
   }

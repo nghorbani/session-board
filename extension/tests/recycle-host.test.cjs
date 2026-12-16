@@ -48,6 +48,16 @@ test('off: the first click asks; No changes nothing, Turn on turns it on and goe
   assert.equal(vscode.__infos.length, 2, 'on: it does not ask again');
 });
 
+test('the first click on a session that was open before: it is on now, and the message says from when this one can use it', async () => {
+  const b = start({ on: false, answer: { ok: false, code: 'later', message: 'x' } });
+  vscode.__answer = 'Turn on';
+  await b.provider.onMessage({ type: 'recycle', sessionId: A });
+  assert.match(vscode.__infos[1], /Recycle context is on\. Spike was open before/);
+  assert.deepEqual(results(b.posted).pop(), { type: 'recycleResult', sessionId: A, ok: false, code: 'turned-on', message: '' }, 'not shown as a failure');
+  await b.provider.onMessage({ type: 'recycle', sessionId: A });
+  assert.equal(results(b.posted).pop().code, 'later', 'on already: a plain refusal');
+});
+
 test('a refusal and a failed turn-on reach the page with their reason', async () => {
   const b = start({ answer: { ok: false, code: 'blocked', message: 'it waits for your answer first' } });
   await b.provider.onMessage({ type: 'recycle', sessionId: A });
@@ -77,7 +87,7 @@ test('it did not compact: /compact goes into the chat box of the process that wa
   await b.provider.recycle(A);
   await b.provider.followRecycles(snap([row()]));
   assert.deepEqual(b.delivered, [[A, '/compact']]);
-  assert.match(vscode.__warnings[0], /Spike \(the session did not compact\).*press Enter/);
+  assert.match(vscode.__warnings[0], /Spike \(the session did not compact\).*press Enter within ten minutes/);
 });
 
 for (const [name, rows, manual] of [

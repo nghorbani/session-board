@@ -746,7 +746,7 @@ function requestRecycle(sid) {
 function onRecycleResult(r) {
   if (r.ok) { state.pendingRecycle[r.sessionId] = Date.now() + RECYCLE_PENDING_MS; setTimeout(render, RECYCLE_PENDING_MS + 50); render(); return; }
   delete state.pendingRecycle[r.sessionId];
-  if (r.code !== 'cancelled') notice('not recycled: ' + (r.message || 'unknown'));
+  if (r.code !== 'cancelled' && r.code !== 'turned-on') notice('not recycled: ' + (r.message || 'unknown'));
   render();
 }
 
