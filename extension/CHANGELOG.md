@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.15.0
+
+- Recycle context: one click saves what a running session is doing, compacts its context and lets it go on, in the same process and without a key press. It is in the row's menu and on the row beside Mute when you point at it, for sessions in a VS Code window with more than 120k tokens of context. The row says pausing, saving and compacting on the way, and "not recycled" with the reason when it fails. The first click asks, because it adds a hook to your Claude Code `settings.json`; "Session Board: Turn Off Recycle Context" takes it out again. Windows only, and it needs Node.js on the PATH. Sessions that were open before you turn it on can use it from their next start, resume or compact on, or while they work
+
 ## 0.14.2
 
 - A click on a past session opens it in the window that lists it, also when the folder it started in was moved or renamed; before, the board copied the resume command. A past session of another open window opens there. The command is still copied when no open window lists the session

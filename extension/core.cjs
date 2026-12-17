@@ -19,6 +19,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
 const { createNotesStore, writeJsonAtomic } = require('./notes.cjs');
+const { createRecycle } = require('./recycle.cjs');
 const { createGroupsStore } = require('./groups.cjs');
 
 const PKG = require('./package.json');
@@ -892,6 +893,9 @@ function ensureDataDir() { fs.mkdirSync(DATA_DIR, { recursive: true }); }
 // Shared with steps-service.cjs (both hosts construct it with this same dataDir), so a note
 // written through the viewer and pruned here live under the one store.
 const notesStore = createNotesStore({ dataDir: DATA_DIR });
+
+// Recycle context: the hook, its requests and their phases. Windows only, as the window mapping is.
+const recycle = createRecycle({ dataDir: DATA_DIR, claudeDir: CLAUDE_DIR, supported: IS_WINDOWS });
 
 // ---------------------------------------------------------------------------------------
 // Archived sessions: the board's own flag (Claude Code's archive is private to it)
@@ -2621,6 +2625,7 @@ async function snapshot(opts) {
   const liveRuns = aliveRuns();
   reconcileKept(kept, rows, liveRuns, liveIds, archived, claude, index);
   notesStore.pruneDead(liveIds, index, transcriptGone);
+  recycle.sweep(stale ? null : rows, now);   // the rows of an earlier poll say nothing about who is idle now
 
   const windows = new Map();
   for (const r of rows) {
@@ -2691,6 +2696,7 @@ async function snapshot(opts) {
       groupId: grouping.groupOf(r.sessionId),
     };
   });
+  for (const s of sessions) s.recycle = recycle.rowState(s, now);   // { blocked, phase, reason }, null where the platform has no Recycle context
 
   if (!stale) lastGood = { rows, at: now };
   // Until Claude Code's archive has been read once, every session it archived would look ended: list none.
@@ -2706,7 +2712,7 @@ async function snapshot(opts) {
     at: now, stale, error, limits, platform: process.platform, sessions,
     ended: listed.ended, archivedEnded: listed.archived,
     groups: grouping.groups,
-    order: { show: showMode }, usage: safeUsage(), claudeArchiveError: claude.error,
+    order: { show: showMode }, usage: safeUsage(), claudeArchiveError: claude.error, recycle: recycle.state(),
   };
   return lastSnapshot;
 }
@@ -3148,6 +3154,7 @@ module.exports = {
   UUID_RE,
   IS_WINDOWS,
   notesStore,
+  recycle,
   snapshot,
   lastGoodRows,
   lastSnapshotRows,

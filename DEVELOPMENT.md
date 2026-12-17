@@ -33,6 +33,8 @@ session-board/
     steps.cjs                 transcript reader of the Steps tab: index, active path, steps, sections
     steps-service.cjs         the Steps tab's messages: open, bodies, search, follow, notes, send
     notes.cjs                 the notes store, one file per note
+    recycle-hook.cjs          Recycle context: the hook Claude Code runs, and the records it shares with the board
+    recycle.cjs               Recycle context, board side: on and off, requests, what a row may ask for, cleanup
     pdf.cjs                   the PDF export: finds a Chromium-based browser and prints a page with it
     steps.html                the Steps page; runs in a webview panel and in a browser
     README.md                 Marketplace page
@@ -217,6 +219,15 @@ installed.
   the 16 KB cap, an edit racing a delete, two writers at once, pruning; and
   `writeJsonAtomic()`, which the locks and the kept records of `core.cjs` use too: a write
   that fails leaves no temp file and reports its own failure.
+- `recycle-hook.test.cjs`: `recycle-hook.cjs` as a child process with an event on stdin, over a temp
+  data folder and project folder: every phase, a checkpoint that is missing, cut or long, the
+  settings file byte for byte the same afterwards, the guards for other sessions and for
+  subagents, six processes that want one folder, and the cleanup after a dead process.
+- `recycle.test.cjs`: `recycle.cjs`: on and off in a `settings.json` with the user's own hooks, the
+  installed hook and its version, what blocks a row, expiry and the sweep.
+- `recycle-core.test.cjs`: `recycle` on the snapshot and its rows, and a failed poll that ends no request.
+- `recycle-host.test.cjs`: the `recycle` message, the question before the first use, the requests of
+  a window followed to their end, and `/compact` only into the process that was asked.
 - `steps-host.test.cjs`: the Steps panel of `extension.js` against the fake `vscode`: one panel
   per session, links (web, folder, file, Markdown, `file:line`, refused network paths, the
   question for a path outside the trusted folders), `revealHere()` with and without a prompt,
@@ -620,6 +631,31 @@ real `claude` call; new page behaviour gets a scripted snapshot in the page suit
   fresh delays the cards by up to 45 s, and a live host whose heartbeat went stale shows a
   session that ended in it under a minute ago as kept until its next heartbeat, and only
   where another window owns the same folder.
+- **Recycle context**: `recycle-hook.cjs` runs as a Claude Code hook and owns the records under
+  `DATA_DIR\recycle`; its header has the files and the phases. `recycle.cjs` requires it, and
+  `core.cjs` holds one instance: `snapshot()` calls `sweep()` and sets `recycle` on every live
+  row (`{ blocked, phase, reason }`) and on the snapshot (`{ on }`), null off Windows. The page
+  draws only that and has no rules of its own. The host asks before the first use and follows the
+  requests of its own window (`followRecycles()`).
+  - `autoCompactWindow` is read once, at a session's start. The variable
+    `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in the `env` of the project's `settings.local.json`
+    reaches running sessions within about a second; taking it out does not undo it, `auto` or an
+    empty value does (seen on 2.1.347 and 2.1.348). That file counts only in the project folder
+    (`CLAUDE_PROJECT_DIR`), not in the folder a session has moved to.
+  - The limit is low from the Stop hook's write to `PreCompact`, about 2 s. `ConfigChange`
+    blocks the reload in the other sessions of the folder and `PreCompact` blocks an automatic
+    compact on our limit; both block when they cannot read. Every other hook error ends with
+    exit 0 and a line in `recycle\hook.log`.
+  - One lock per project folder, from the low limit until the key is out again. A lock whose
+    process is gone, or older than 3 minutes, is cleaned by the board's poll and by the next
+    session that starts in the folder, so it does not depend on the board. Every step that reads
+    and then writes a lock runs alone per folder (`exclusively()`).
+  - The board's poll fails a request only while the file still holds the phase it read
+    (`setPhase(..., unchanged)`): the hook may have moved it on in between, and the hook's write
+    always wins, as it may have lowered a limit by then.
+  - The registered hook is a copy in `DATA_DIR\recycle\hook.cjs`, because the extension's folder
+    name changes with every version. Raise `HOOK_VERSION` when the hook changes: a board only
+    replaces a copy of the same or a lower version.
 - **Titles**: the board keeps none of its own (0.10.x boards wrote `titles\<id>.json`; it is
   no longer read and is left on disk). ✎ sends `retitle`; `suggestTitle()` collects the last six prompts and the
   newest answer with `transcriptExcerpt()`, which reads the transcript from its end in 1 MB
