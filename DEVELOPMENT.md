@@ -220,14 +220,15 @@ installed.
   `writeJsonAtomic()`, which the locks and the kept records of `core.cjs` use too: a write
   that fails leaves no temp file and reports its own failure.
 - `recycle-hook.test.cjs`: `recycle-hook.cjs` as a child process with an event on stdin, over a temp
-  data folder and project folder: every phase, a checkpoint that is missing, cut or long, the
-  settings file byte for byte the same afterwards, the guards for other sessions and for
+  data folder and project folder: every phase, a checkpoint that is missing, cut or long, a
+  `git status` that does not answer, the settings file byte for byte the same afterwards, the guards for other sessions and for
   subagents, six processes that want one folder, and the cleanup after a dead process.
 - `recycle.test.cjs`: `recycle.cjs`: on and off in a `settings.json` with the user's own hooks, the
   installed hook and its version, what blocks a row, expiry and the sweep.
 - `recycle-core.test.cjs`: `recycle` on the snapshot and its rows, and a failed poll that ends no request.
 - `recycle-host.test.cjs`: the `recycle` message, the question before the first use, the requests of
-  a window followed to their end, and `/compact` only into the process that was asked.
+  a window followed to their end (also past a poll that cannot read one), and `/compact` only into
+  the process that was asked.
 - `steps-host.test.cjs`: the Steps panel of `extension.js` against the fake `vscode`: one panel
   per session, links (web, folder, file, Markdown, `file:line`, refused network paths, the
   question for a path outside the trusted folders), `revealHere()` with and without a prompt,
@@ -653,6 +654,9 @@ real `claude` call; new page behaviour gets a scripted snapshot in the page suit
   - The board's poll fails a request only while the file still holds the phase it read
     (`setPhase(..., unchanged)`): the hook may have moved it on in between, and the hook's write
     always wins, as it may have lowered a limit by then.
+  - `requestOf()` answers null for a file a poll could not read as for a missing one; only
+    `requestGone()` (no file) ends a window's following, so a busy file costs one poll, not the
+    result. The checkpoint says the changes are unknown when `git status` gives no answer.
   - The registered hook is a copy in `DATA_DIR\recycle\hook.cjs`, because the extension's folder
     name changes with every version. Raise `HOOK_VERSION` when the hook changes: a board only
     replaces a copy of the same or a lower version.

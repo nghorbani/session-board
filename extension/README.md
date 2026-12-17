@@ -24,6 +24,7 @@ Anthropic; it reads the local files and CLI output that Claude Code leaves on yo
   installed (the board opens sessions through it).
 - ripgrep (`rg`) on PATH for content search; VS Code's bundled copy is used when found.
   Title search works without it.
+- For Recycle context: Node.js on the PATH and Claude Code 2.1.322 or newer.
 - Tested with Claude Code 2.1.276 to 2.1.284 on VS Code 1.138. The board relies on
   undocumented Claude Code internals (`claude agents --json`, transcript line types, the
   extension's open command and URI handler), so a Claude Code release can break it; when
@@ -281,15 +282,17 @@ the window. Without the setting the row shows the token count only.
 
 ## Recycle context
 
-For a session in a VS Code window with more than 120k tokens of context, busy or idle, that is
+For a session in a VS Code window with 120k tokens of context or more, busy or idle, that is
 not waiting for an answer. Windows only; it needs Node.js on the PATH and Claude Code 2.1.322
 or newer.
 
-**Turning it on.** The first click asks. It adds one hook to five events in
+**Turning it on.** The first click asks, or run "Session Board: Turn On Recycle Context" from
+the command palette. It adds one hook to five events in
 `~/.claude/settings.json` (SessionStart, FileChanged, Stop, ConfigChange, PreCompact) and
 leaves the rest of the file as it is, with a copy beside it (`settings.json.bak-session-board`).
-"Session Board: Turn Off Recycle Context" in the command palette takes the entries out again.
-Turn it off before you uninstall the board. Sessions that were open before can use it from
+"Session Board: Turn Off Recycle Context" takes the entries out again; while a session is being
+recycled it says so and leaves them, so try again a minute later. Turn it off before you
+uninstall the board. Sessions that were open before can use it from
 their next start, resume or compact on, or while they work.
 
 **What happens.** Nothing outside Claude Code can send `/compact` to a running session, so the
@@ -300,12 +303,19 @@ folder do not take the limit over. Two sessions of one folder are recycled one a
 
 **The checkpoint** is the session's last message before the compact, with the branch and the
 changed files added. The last five of each session are kept in
-`%LOCALAPPDATA%\SessionBoard\recycle\checkpoints` for a month.
+`%LOCALAPPDATA%\SessionBoard\recycle\checkpoints`, and they go a month after the session's last
+one.
 
 **When it does not work**, the row says "not recycled" and why. If the checkpoint was saved but
-the session did not compact, the board puts `/compact` into its chat box: press Enter within ten
-minutes, and the checkpoint comes back after that compact too. The row says so in every window
-for as long as it works.
+the session did not compact, the board puts `/compact` into its chat box, in the same process
+only (where it cannot, the warning asks you to type it): press Enter within ten minutes, then
+tell the session to go on, and the checkpoint comes back after that compact too. Once the session
+works on in between, the checkpoint is out of date and is not brought back. The row says so in
+every window for as long as it works.
+
+**What it sends.** Nothing leaves the session: the session writes its checkpoint in its own
+conversation, and the hook gives that text back to the same session after the compact. That
+checkpoint turn is one more answer of the session, on your usage like any other.
 
 A session that runs with all hooks disabled is not protected from the lower limit in those two
 seconds. Commands a session has already sent in one go all finish before it can pause.
