@@ -15,12 +15,13 @@ const results = (posted) => posted.filter((m) => m.type === 'recycleResult');
 
 /** A scripted core.recycle: `req` is what the session's request reads as. */
 function fakeRecycle(o) {
-  const f = Object.assign({ on: true, calls: [], req: null, off: { ok: true } }, o);
+  const f = Object.assign({ on: true, calls: [], req: null, gone: true, off: { ok: true } }, o);
   f.state = () => ({ on: f.on });
   f.turnOn = () => { f.calls.push('on'); if (f.onError) throw new Error(f.onError); f.on = true; };
   f.turnOff = () => { f.calls.push('off'); return f.off; };
   f.request = (r) => { f.calls.push(['request', r && r.sessionId]); return f.answer || { ok: true, id: 'r1' }; };
   f.requestOf = () => f.req;
+  f.requestGone = () => f.gone;
   f.refreshHook = () => {};
   return f;
 }
@@ -112,6 +113,17 @@ for (const [name, rows, manual] of [
     assert.equal(vscode.__warnings.length, 1);
   });
 }
+
+test('a poll that cannot read the request keeps following it: the next poll that reads its end acts on it', async () => {
+  const b = start({ req: { id: 'r1', phase: 'saving', pid: 100 } });
+  await b.provider.recycle(A);
+  Object.assign(b.recycle, { req: null, gone: false });         // the file is there, busy for this one read
+  await b.provider.followRecycles(snap([row()]));
+  Object.assign(b.recycle, { req: { id: 'r1', phase: 'failed', manual: true, pid: 100, reason: 'the session did not compact' } });
+  await b.provider.followRecycles(snap([row()]));
+  assert.deepEqual(b.delivered, [[A, '/compact']]);
+  assert.equal(vscode.__warnings.length, 1);
+});
 
 test('the request of another window is not followed here', async () => {
   const b = start({ req: { id: 'other', phase: 'failed', manual: true, pid: 100, reason: 'x' } });

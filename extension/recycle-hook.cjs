@@ -386,8 +386,9 @@ function cutCheckpoint(message) {
   return body.length < 80 ? { reason: 'the checkpoint was empty' } : { body };
 }
 
+/** Git's answer, or null when it gives none: no repository, an error, or nothing within four seconds. */
 function git(cwd, args) {
-  try { return require('child_process').execFileSync('git', args, { cwd, encoding: 'utf8', timeout: 4000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }).trimEnd(); } catch (_) { return ''; }
+  try { return require('child_process').execFileSync('git', args, { cwd, encoding: 'utf8', timeout: 4000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }).trimEnd(); } catch (_) { return null; }
 }
 
 /** What the board can tell for sure, under what the session wrote. */
@@ -395,9 +396,12 @@ function factsOf(input) {
   const lines = ['Folder: ' + input.cwd];
   const branch = git(input.cwd, ['rev-parse', '--abbrev-ref', 'HEAD']);
   if (branch) {
-    const changed = git(input.cwd, ['status', '--short']).split('\n').filter(Boolean);
-    lines.push('Branch: ' + branch + ' at ' + git(input.cwd, ['rev-parse', '--short', 'HEAD']));
-    lines.push('Uncommitted: ' + (changed.length ? changed.length + ' files\n' + changed.slice(0, 20).join('\n') : 'nothing'));
+    const status = git(input.cwd, ['status', '--short']);
+    const changed = status === null ? null : status.split('\n').filter(Boolean);
+    lines.push('Branch: ' + branch + ' at ' + (git(input.cwd, ['rev-parse', '--short', 'HEAD']) || 'unknown'));
+    // a status that did not answer says nothing about the changes, so the fresh context is not told there are none
+    lines.push('Uncommitted: ' + (changed === null ? 'unknown, git status did not answer'
+      : changed.length ? changed.length + ' files\n' + changed.slice(0, 20).join('\n') : 'nothing'));
   }
   const tasks = Array.isArray(input.background_tasks) ? input.background_tasks : [];
   if (tasks.length) lines.push('Still running in the background: ' + tasks.slice(0, 10).map((t) => String((t && (t.description || t.command || t.id)) || t)).join('; '));

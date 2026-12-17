@@ -1149,6 +1149,7 @@ class BoardProvider {
   async followRecycles(snap) {
     for (const [sessionId, id] of this.recycles) {
       const req = core.recycle.requestOf(sessionId);
+      if (!req && !core.recycle.requestGone(sessionId)) continue;   // there, but this poll could not read it: the next one does
       const row = snap.sessions.find((s) => s.sessionId === sessionId);
       if (req && req.id === id && req.phase !== 'done' && req.phase !== 'failed') continue;
       this.recycles.delete(sessionId);

@@ -218,6 +218,22 @@ test('a checkpoint of the asked length always comes back as text, however many f
   assert.ok(ctx.length < 10000, String(ctx.length));
 });
 
+test('a git status that does not answer: the checkpoint says the changes are unknown, never that there are none', async (t) => {
+  const w = world(t);
+  const git = (...a) => require('child_process').execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: w.project, stdio: 'pipe' });
+  git('init', '-q', '-b', 'main');
+  fs.writeFileSync(path.join(w.project, 'a.txt'), 'one');
+  git('add', '.');
+  git('commit', '-qm', 'x');
+  fs.writeFileSync(path.join(w.project, 'a.txt'), 'two');
+  fs.writeFileSync(path.join(w.project, '.git', 'index'), 'not an index');   // rev-parse still answers, status fails
+  await w.toCompacting(A, { last_assistant_message: message(BODY) });
+  const saved = fs.readFileSync(w.store.readRequest(A).checkpoint, 'utf8');
+  assert.match(saved, /^Branch: main at [0-9a-f]{7,}$/m);
+  assert.match(saved, /^Uncommitted: unknown/m);
+  assert.doesNotMatch(saved, /Uncommitted: nothing/);
+});
+
 test('no checkpoint in the message: asked once more, then failed, and the limit is never touched', async (t) => {
   const w = world(t);
   w.click();

@@ -152,6 +152,18 @@ test('what a row may ask for: each refusal says why, and an unsupported platform
   assert.throws(() => mac.recycle.turnOn(), /Windows/);
 });
 
+test('a request file that cannot be read is not gone: only a missing one is', (t) => {
+  const w = world(t, MINE);
+  w.recycle.turnOn();
+  listen(w);
+  assert.equal(w.recycle.requestGone(A), true);
+  w.recycle.request(row());
+  assert.equal(w.recycle.requestGone(A), false);
+  fs.writeFileSync(hookApi.createStore(path.join(w.dataDir, 'recycle')).requestFile(A), '{"id": "half');
+  assert.equal(w.recycle.requestOf(A), null);
+  assert.equal(w.recycle.requestGone(A), false);
+});
+
 test('a request shows on its row from the click to its end; a failure shows with its reason for half an hour', (t) => {
   const w = world(t, MINE);
   w.recycle.turnOn();

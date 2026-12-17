@@ -189,7 +189,10 @@ function createRecycle(deps) {
     store.sweepLocks(now);
   }
 
-  return { state, turnOn, turnOff, refreshHook, rowState, request, requestOf: store.readRequest, sweep };
+  /** requestOf gives null also for a file a poll could not read; only a missing file means the request is gone. */
+  const requestGone = (sessionId) => !fs.existsSync(store.requestFile(sessionId));
+
+  return { state, turnOn, turnOff, refreshHook, rowState, request, requestOf: store.readRequest, requestGone, sweep };
 }
 
 module.exports = { createRecycle, MIN_TOKENS };
