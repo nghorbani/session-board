@@ -92,7 +92,8 @@ shows background agents only, not the sessions you talk to.
 ## Install
 
 You need Windows, VS Code 1.100 or newer, the Claude Code extension, and the `claude`
-command on your PATH.
+command on your PATH. Recycle context also needs Node.js on the PATH and Claude Code 2.1.322
+or newer.
 
 - **Marketplace**: search for *Session Board* in the Extensions view (once published).
 - **From source**: `pwsh -File build.ps1` packages the extension and installs it; see
@@ -123,7 +124,8 @@ command, the way a prompt in that session would.
 
 The board changes Claude Code's settings only for Recycle context, and only after you turn it
 on: one hook in `~/.claude/settings.json`, and for some seconds per use a limit in the
-project's `.claude/settings.local.json`.
+project's `.claude/settings.local.json`. Recycle context sends nothing either: the session writes
+its checkpoint in its own conversation, and the hook gives that text back to the same session.
 
 Session Board is an independent project. It is not affiliated with or endorsed by Anthropic.
 

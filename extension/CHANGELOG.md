@@ -2,7 +2,7 @@
 
 ## 0.15.0
 
-- Recycle context: one click saves what a running session is doing, compacts its context and lets it go on, in the same process and without a key press. It is in the row's menu and on the row beside Mute when you point at it, for sessions in a VS Code window with more than 120k tokens of context. The row says pausing, saving and compacting on the way, and "not recycled" with the reason when it fails. The first click asks, because it adds a hook to your Claude Code `settings.json`; "Session Board: Turn Off Recycle Context" takes it out again. Windows only, and it needs Node.js on the PATH. Sessions that were open before you turn it on can use it from their next start, resume or compact on, or while they work
+- Recycle context: one click saves what a running session is doing, compacts its context and lets it go on, in the same process and without a key press. It is in the row's menu and on the row beside Mute when you point at it, for sessions in a VS Code window with 120k tokens of context or more. The row says pausing, saving and compacting on the way, and "not recycled" with the reason when it fails. The first click asks, because it adds a hook to your Claude Code `settings.json`; "Session Board: Turn Off Recycle Context" takes it out again. Windows only, and it needs Node.js on the PATH and Claude Code 2.1.322 or newer. Sessions that were open before you turn it on can use it from their next start, resume or compact on, or while they work
 
 ## 0.14.2
 
