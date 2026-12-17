@@ -159,8 +159,12 @@ function createRecycle(deps) {
     if (!st) return null;
     const req = store.readRequest(row.sessionId);
     const mine = req && Number(req.pid) === Number(row.pid);
-    const shown = mine && (hookApi.ACTIVE.has(req.phase) || (req.phase === 'failed' && (now || Date.now()) - req.failedAt < FAILED_SHOWN_MS));
-    return { blocked: blockedFor(row, st.on), phase: shown ? req.phase : null, reason: shown && req.phase === 'failed' ? req.reason || null : null };
+    const age = req ? (now || Date.now()) - req.failedAt : Infinity;
+    const shown = mine && (hookApi.ACTIVE.has(req.phase) || (req.phase === 'failed' && age < FAILED_SHOWN_MS));
+    // a checkpoint that a compact by hand still brings back: every window says so, not only the one that asked
+    const byHand = shown && req.phase === 'failed' && req.manual && age < hookApi.MANUAL_MS
+      ? '; its checkpoint is saved: run /compact in the session within ' + Math.ceil((hookApi.MANUAL_MS - age) / 60000) + ' min and it comes back' : '';
+    return { blocked: blockedFor(row, st.on), phase: shown ? req.phase : null, reason: shown && req.phase === 'failed' ? (req.reason || 'unknown') + byHand : null };
   }
 
   function request(row) {
@@ -180,7 +184,7 @@ function createRecycle(deps) {
       const alive = hookApi.pidAlive(req.pid);
       const reason = hookApi.expired(req, { now, alive, status: rows ? status.get(id) : 'unknown' });
       if (!reason) continue;
-      try { store.setPhase(id, req, 'failed', { reason, manual: alive && req.phase === 'compacting' }); } catch (_) { /* the next poll tries again */ }
+      try { store.setPhase(id, req, 'failed', { reason, manual: alive && req.phase === 'compacting' }, true); } catch (_) { /* the next poll tries again */ }   // true: not over a phase the hook wrote since the read
     }
     store.sweepLocks(now);
   }

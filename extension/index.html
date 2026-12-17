@@ -216,7 +216,7 @@
   .ctxn { flex: none; font-size: 11px; font-variant-numeric: tabular-nums; }
   .ctxn.warn { color: var(--warn); }
   .ctxn.crit { color: var(--crit); }
-  .rcy { flex: none; font-size: 11px; color: var(--busy); white-space: nowrap; }          /* being recycled: pausing, saving, compacting */
+  .rcy { flex: 0 1 auto; min-width: 0; font-size: 11px; color: var(--busy); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* being recycled: pausing, saving, compacting; gives way in a narrow sidebar, its title keeps the words */
   .rcy.failed { color: var(--crit); }
   @container (max-width: 340px) { .row .ctxn { display: none; } }   /* the number stays in the tooltip and the details */
   .mark { flex: none; display: inline-flex; width: 11px; color: var(--dim); }

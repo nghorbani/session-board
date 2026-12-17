@@ -650,6 +650,9 @@ real `claude` call; new page behaviour gets a scripted snapshot in the page suit
     process is gone, or older than 3 minutes, is cleaned by the board's poll and by the next
     session that starts in the folder, so it does not depend on the board. Every step that reads
     and then writes a lock runs alone per folder (`exclusively()`).
+  - The board's poll fails a request only while the file still holds the phase it read
+    (`setPhase(..., unchanged)`): the hook may have moved it on in between, and the hook's write
+    always wins, as it may have lowered a limit by then.
   - The registered hook is a copy in `DATA_DIR\recycle\hook.cjs`, because the extension's folder
     name changes with every version. Raise `HOOK_VERSION` when the hook changes: a board only
     replaces a copy of the same or a lower version.

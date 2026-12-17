@@ -188,11 +188,18 @@ function createStore(root, opts) {
   /** One hook run per request: the file event comes more than once, and the end of a turn can come with it. */
   const takeRequest = (id, req) => createOnly(path.join(dir('requests'), id + '.' + req.id + '.taken'), '');
 
-  function setPhase(id, req, phase, extra) {
-    const now = Date.now();
-    Object.assign(req, { phase, times: Object.assign({}, req.times, { [phase]: now }) }, extra);
-    if (phase === 'failed') req.failedAt = now;
-    writeJson(requestFile(id), req);
+  /**
+   * `unchanged`: write only while the file still holds the request as this copy has it, and return
+   * null when another writer moved it on. The board's poll reads first and writes later; the hook's
+   * own write always wins, as it may have lowered a limit by then.
+   */
+  function setPhase(id, req, phase, extra, unchanged) {
+    const now = Date.now(), was = req.phase, at = req.times && req.times[was];
+    const next = Object.assign({}, req, { phase, times: Object.assign({}, req.times, { [phase]: now }) }, extra);
+    if (phase === 'failed') next.failedAt = now;
+    const same = () => { const cur = readRequest(id); return Boolean(cur && cur.id === req.id && cur.phase === was && (cur.times && cur.times[was]) === at); };
+    if (!writeText(requestFile(id), JSON.stringify(next), unchanged ? same : null)) return null;
+    Object.assign(req, next);
     log(id, 'phase ' + phase + (req.reason && phase === 'failed' ? ': ' + req.reason : ''));
     return req;
   }
@@ -593,4 +600,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { HOOK_VERSION, VAR, LOW, BEGIN, END, SAVE_TEXT, ACTIVE, createStore, formatLike, expired, pidAlive };
+module.exports = { HOOK_VERSION, VAR, LOW, BEGIN, END, SAVE_TEXT, ACTIVE, MANUAL_MS, createStore, formatLike, expired, pidAlive };

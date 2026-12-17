@@ -218,3 +218,36 @@ test('a live session that did not compact in time keeps its checkpoint for a com
   const req = store.readRequest(A);
   assert.deepEqual([req.phase, req.manual, req.reason], ['failed', true, 'the session did not compact']);
 });
+
+test('a sweep never writes over a request the hook moved on after the sweep read it', (t) => {
+  const w = world(t, MINE);
+  const store = hookApi.createStore(path.join(w.dataDir, 'recycle'), { patience: 0 });
+  store.createRequest(A, { pid: process.pid });
+  store.setPhase(A, store.readRequest(A), 'saving', {});
+  const expired = hookApi.expired;
+  t.after(() => { hookApi.expired = expired; });
+  hookApi.expired = (req, o) => {                                          // the hook's Stop finishes between the sweep's read and its write
+    store.setPhase(A, store.readRequest(A), 'compacting', { checkpoint: 'x.md' });
+    return expired(req, o);
+  };
+  w.recycle.sweep([row()], Date.now() + 30000);                             // idle for half a minute while it should save
+  const req = store.readRequest(A);
+  assert.deepEqual([req.phase, req.checkpoint], ['compacting', 'x.md']);
+  hookApi.expired = expired;
+  w.recycle.sweep([row()], Date.now() + 30000);
+  assert.equal(store.readRequest(A).phase, 'compacting', 'and its own phase has its own time');
+});
+
+test('a checkpoint that waits for a compact by hand says so on the row, in every window, for as long as it can come back', (t) => {
+  const w = world(t, MINE);
+  w.recycle.turnOn();
+  const store = hookApi.createStore(path.join(w.dataDir, 'recycle'), { patience: 0 });
+  store.createRequest(A, { pid: process.pid });
+  store.setPhase(A, store.readRequest(A), 'failed', { reason: 'the session did not compact', manual: true, checkpoint: 'x.md' });
+  const now = Date.now();
+  assert.equal(w.recycle.rowState(row(), now).reason, 'the session did not compact; its checkpoint is saved: run /compact in the session within 10 min and it comes back');
+  assert.match(w.recycle.rowState(row(), now + 9.5 * 60000).reason, /within 1 min/);
+  assert.equal(w.recycle.rowState(row(), now + 11 * 60000).reason, 'the session did not compact');
+  store.setPhase(A, store.readRequest(A), 'failed', { manual: false });   // it went on working: the checkpoint is out of date
+  assert.equal(w.recycle.rowState(row(), now).reason, 'the session did not compact');
+});
