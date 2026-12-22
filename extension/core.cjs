@@ -794,6 +794,7 @@ function listedSessions(liveIds, claudeIds, boardIds, opts) {
       title: facts.customTitle || facts.title || null, renamedTitle: facts.customTitle || null, generatedTitle: facts.title || null,
       lastPrompt: facts.lastPrompt, cwd: head.cwd || '', transcriptPath: f.path, path: f.path,
       folder: path.basename(path.dirname(f.path)), activityAt: facts.lastMessageAt || f.mtime || null, workingSince: null, lockSlot: null,
+      contextTokens: facts.tokens,
       hasTranscript: true,
       archived: isArchived, archivedBy: onBoard && inClaude ? 'both' : onBoard ? 'board' : inClaude ? 'claude-code' : null,
     };
@@ -2684,7 +2685,6 @@ async function snapshot(opts) {
       activityAt: facts.lastMessageAt || facts.mtime || changedAt || Number(r.startedAt) || null,   // the last message, as Claude Code orders its list
       workingSince: r.status === 'busy' ? changedAt : null,   // the moment it turned busy; working rows sit on top
       contextTokens: tokens,
-      pct: tokens == null || !limits.compact ? null : Math.min(100, Math.round((tokens / limits.compact) * 100)),
       hasTranscript: Boolean(file),
       needsAttention: r.status === 'waiting',
       ...archiveSource(r.sessionId, archived, claude.ids),

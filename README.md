@@ -29,8 +29,8 @@ shows background agents only, not the sessions you talk to.
   title, the short name or id and the time. Steps, Details, Rename, Move to group, Lock, Mute,
   Recycle context, Archive and End are under ⋯ at the end of the row or a right-click on it.
 - **Groups of your own.** + group makes a group, and Move to group in a row's menu or a drag by
-  the row's grip puts sessions from any window in it. Groups come first, above the window
-  sections, and every window shows the same ones.
+  the row's grip puts sessions from any window in it. Groups with a session
+  of the window you are in stand above the window sections, the others below them.
 - **Told when it matters.** A toast says when a session starts waiting and when one finishes
   its answer. When no VS Code window has focus, one Windows notification says it instead, and
   a click on it opens the session.
@@ -42,8 +42,8 @@ shows background agents only, not the sessions you talk to.
   back on.
 - **One click to the session.** A row opens its session where you keep Claude Code, sidebar
   or editor tab, and brings the right VS Code window to the front.
-- **Context at a glance.** A row shows how much of the context window the session has used
-  once it nears the limit, in amber and then red; Details has the full count.
+- **Context at a glance.** Point at a row to see how much of its context window the session has
+  used. Once it nears the limit the number stays on the row, in amber and then red.
 - **Compact without losing the thread.** Recycle context on a row makes the session write a
   checkpoint, compacts it in the same process and lets it go on with the next step, with one
   click. It asks before the first use, because it adds a hook to your Claude Code settings.

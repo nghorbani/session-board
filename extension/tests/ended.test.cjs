@@ -54,7 +54,7 @@ const user = (sid, text, extra) => Object.assign({ type: 'user', parentUuid: nul
 
 // every fixture exists before the first call: the folder index is rebuilt at most once a minute
 const upper = path.join(projectsDir, core.projectFolderName('D:/code/repo'));   // Claude Code writes either drive-letter case
-transcript(core.IS_WINDOWS ? upper : folderOf(REPO), A, [user(A, 'fix the parser', { entrypoint: 'claude-vscode' }), { type: 'ai-title', aiTitle: 'Parser fix', sessionId: A }], 60 * 1000);
+transcript(core.IS_WINDOWS ? upper : folderOf(REPO), A, [user(A, 'fix the parser', { entrypoint: 'claude-vscode' }), { type: 'ai-title', aiTitle: 'Parser fix', sessionId: A }, { type: 'assistant', sessionId: A, message: { role: 'assistant', content: 'Done.', usage: { input_tokens: 10, cache_creation_input_tokens: 200, cache_read_input_tokens: 61790 } } }], 60 * 1000);
 transcript(folderOf(REPO), B, [user(B, 'no title yet')], 2 * DAY);
 transcript(folderOf(REPO), C, [{ type: 'summary', summary: 'x' }], 3 * DAY);                  // no user message: never listed
 transcript(folderOf(REPO), D, [user(D, 'running one')], 5 * 1000);                            // live
@@ -155,7 +155,7 @@ test('a window lists its own folder as Claude Code does: not running, not archiv
   assert.deepEqual(ids(ended), [A, B, H], 'C (no user message), D (running), E, F, S, K (archived), G (worktree), P1 to P4 (programmatic) and the other repo left out');
   assert.deepEqual(archived, [], 'archived rows only when asked for');
   const a = ended[0];
-  assert.deepEqual([a.status, a.live, a.window.id, a.title, a.cwd, a.archived, a.archivedBy], ['ended', false, 1, 'Parser fix', 'D:\\code\\repo', false, null]);
+  assert.deepEqual([a.status, a.live, a.window.id, a.title, a.cwd, a.archived, a.archivedBy, a.contextTokens], ['ended', false, 1, 'Parser fix', 'D:\\code\\repo', false, null, 62000]);
   assert.equal(ended.find((r) => r.sessionId === B).title, null, 'listed without a title (Untitled)');
   assert.equal(same(ended.find((r) => r.sessionId === H).folder), same(core.projectFolderName(REPO)),'the repository folder\'s own copy');
   if (core.IS_WINDOWS) assert.equal(a.folder, core.projectFolderName('D:/code/repo'), 'drive-letter case does not matter on Windows');

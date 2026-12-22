@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.16.0
+
+- Pointing at a session shows how full its context is, as a number left of the row's buttons, and the tooltip gives the count: "context 310k of 920k (34%)". Before, a number showed only past the save line. An ended session shows it too, and so does its Details; without `autoCompactWindow` in your settings it is the token count alone
+- Groups with a session of the window you are in stand above the window sections, the others below them. An ended session counts, whatever the switch shows; an archived one does not. An empty group stays on top, so you can drop a session into it. The browser page keeps every group on top. Move up and Move down work among the groups that stand together
+- Recycle context works again on an idle session that has changed its folder. Claude Code forgets the files a hook watches when a session runs `cd`, so the click was never seen and the row said "not recycled: the session did not take the request" after a minute. The hook now listens to the folder change (`CwdChanged`) and sets the watch again. If Recycle context is on, the board adds this event to your `settings.json` once, with a copy of the file beside it
+- An idle session that started before this update does not show the Recycle button until its next start, resume, compact or folder change, since nobody can tell whether its watch is still there; the menu says so. It can be recycled while it works
+
 ## 0.15.0
 
 - Recycle context: one click saves what a running session is doing, compacts its context and lets it go on, in the same process and without a key press. It is in the row's menu and on the row beside Mute when you point at it, for sessions in a VS Code window with 120k tokens of context or more. The row says pausing, saving and compacting on the way, and "not recycled" with the reason when it fails. The first click asks, because it adds a hook to your Claude Code `settings.json`; "Session Board: Turn Off Recycle Context" takes it out again. Windows only, and it needs Node.js on the PATH and Claude Code 2.1.322 or newer. Sessions that were open before you turn it on can use it from their next start, resume or compact on, or while they work

@@ -224,7 +224,8 @@ installed.
   `git status` that does not answer, the settings file byte for byte the same afterwards, the guards for other sessions and for
   subagents, six processes that want one folder, and the cleanup after a dead process.
 - `recycle.test.cjs`: `recycle.cjs`: on and off in a `settings.json` with the user's own hooks, the
-  installed hook and its version, what blocks a row, expiry and the sweep.
+  installed hook and its version, settings of 0.15.0 brought up to date, what blocks a row, expiry
+  and the sweep.
 - `recycle-core.test.cjs`: `recycle` on the snapshot and its rows, and a failed poll that ends no request.
 - `recycle-host.test.cjs`: the `recycle` message, the question before the first use, the requests of
   a window followed to their end (also past a poll that cannot read one), and `/compact` only into
@@ -439,7 +440,11 @@ real `claude` call; new page behaviour gets a scripted snapshot in the page suit
   and unseen rows and label. A press on a row's own Mute or Archive changes those counts, so
   `holdOrder()` keeps the order last drawn while the pointer stays on that row, 3 s at most: a
   second press lands on the same row. A section that appears meanwhile, this window's too, comes
-  after the held ones. A section's label is the workspace name the board in that
+  after the held ones. `groupBlocks()` sorts the groups into the ones above the sections (a
+  session of `thisWindowId` in `sessions` or `ended` that is not put away, or no member at all)
+  and the ones below; it reads the snapshot and not the drawn rows, so the switch and the typed
+  filter move no group, and it counts a move made on the page before the next snapshot does.
+  Without a `thisWindowId` (the browser page) all are on top. A section's label is the workspace name the board in that
   window writes into its heartbeat (`writeHeartbeat(pid, id, vscode.workspace.name, focused)`,
   read back with `heartbeatNames()`), else the most common folder name of its sessions. The
   bell writes `%LOCALAPPDATA%\SessionBoard\muted\<id>.json` (`muteSession()`; existence is the
@@ -638,6 +643,16 @@ real `claude` call; new page behaviour gets a scripted snapshot in the page suit
   row (`{ blocked, phase, reason }`) and on the snapshot (`{ on }`), null off Windows. The page
   draws only that and has no rules of its own. The host asks before the first use and follows the
   requests of its own window (`followRecycles()`).
+  - The click reaches an idle session through `FileChanged` on its request file, which a hook
+    names in `watchPaths`. Claude Code drops that list when the session changes its folder (seen on
+    2.1.355: after a `cd` an idle session took no request within 15 s, with `CwdChanged` naming the
+    file again it took one in 1.3 s), so both `SessionStart` and `CwdChanged` answer with it. A
+    busy session does not need the watch: `Stop` takes the request at the end of its turn.
+  - `listening\<id>.json` carries the hook's version. A mark of version 1, which had no
+    `CwdChanged`, counts as none, and `blockedFor()` then offers a recycle only while the session
+    works. `state().on` needs the five events of 0.15.0; `refreshHook()` adds a missing
+    `CwdChanged` when the board starts, after the hook file, so no window runs the event with an
+    old hook.
   - `autoCompactWindow` is read once, at a session's start. The variable
     `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in the `env` of the project's `settings.local.json`
     reaches running sessions within about a second; taking it out does not undo it, `auto` or an

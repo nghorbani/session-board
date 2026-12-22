@@ -81,7 +81,8 @@ Anthropic; it reads the local files and CLI output that Claude Code leaves on yo
   since when ("permission prompt · waiting 4m", "working 1m 40s", "answered 2m ago, not
   opened since"). Marks: a lock when the row keeps its place, a struck bell when it is muted,
   and a context number when the context is past the save line (amber) or at the compact line
-  (red). The short name is the one Claude Code gives a running session and other sessions
+  (red). **Pointing at a row shows how full its context is**, left of its buttons, and the
+  tooltip gives the count. The short name is the one Claude Code gives a running session and other sessions
   address it by: its folder and two hex characters, such as `cuvis-ai-8f`. A long name is cut
   in its folder part, never in its last characters. An ended session, or one without a name,
   shows the first 8 characters of its id instead. **The session you are in is highlighted**:
@@ -97,10 +98,12 @@ Anthropic; it reads the local files and CLI output that Claude Code leaves on yo
   it). A group takes sessions from any window: Move to group in a row's menu, or New group…
   there to start one with that row in it; or drag a row by its grip onto a group's head, or
   between a group's rows to lock it at that place, and back onto its own window section to
-  take it out of its group. Groups come first, in their order, above a line;
-  the window sections below list the rows in no group. A grouped row of another window names
-  that window. A group's menu (⋯ on its head, a right-click, or Shift+F10 on a focused head)
-  renames it (F2 does too), moves it up or down, and deletes it: its sessions go back to their
+  take it out of its group. The groups with a session of the window you are in come first, in
+  their order, above a line; an ended session counts, an archived one does not, and an empty
+  group is on top too. Then come the window sections with the rows in no group, and below a
+  second line the other groups. The browser page keeps every group on top. A grouped row of
+  another window names that window. A group's menu (⋯ on its head, a right-click, or Shift+F10 on a focused head)
+  renames it (F2 does too), moves it up or down among the groups it stands with, and deletes it: its sessions go back to their
   windows and nothing is ended or archived. Groups, their order and their folding are shared
   by every window and the browser page and survive restarts; an archived session keeps its
   group and is back in it when unarchived.
@@ -276,9 +279,11 @@ shown as you wrote it.
 
 ## Context marks
 
-The bar appears when `autoCompactWindow` is set in `~/.claude/settings.json`; it turns amber
-at the save mark (`CONTEXT_GUARD_THRESHOLD_TOKENS`, default 92 % of the window) and red at
-the window. Without the setting the row shows the token count only.
+The number on a row you point at is the share of `autoCompactWindow` in
+`~/.claude/settings.json` that the session's last answer filled; its tooltip and Details have the
+token counts. From the save mark on (`CONTEXT_GUARD_THRESHOLD_TOKENS`, default 92 % of the
+window) the number stays on the row in amber, and at the window in red. Without the setting it is
+the token count, and only on a row you point at.
 
 ## Recycle context
 
@@ -287,13 +292,13 @@ not waiting for an answer. Windows only; it needs Node.js on the PATH and Claude
 or newer.
 
 **Turning it on.** The first click asks, or run "Session Board: Turn On Recycle Context" from
-the command palette. It adds one hook to five events in
-`~/.claude/settings.json` (SessionStart, FileChanged, Stop, ConfigChange, PreCompact) and
+the command palette. It adds one hook to six events in
+`~/.claude/settings.json` (SessionStart, CwdChanged, FileChanged, Stop, ConfigChange, PreCompact) and
 leaves the rest of the file as it is, with a copy beside it (`settings.json.bak-session-board`).
 "Session Board: Turn Off Recycle Context" takes the entries out again; while a session is being
 recycled it says so and leaves them, so try again a minute later. Turn it off before you
-uninstall the board. Sessions that were open before can use it from
-their next start, resume or compact on, or while they work.
+uninstall the board. Sessions that were open before can use it while they work, or from
+their next start, resume, compact or folder change on.
 
 **What happens.** Nothing outside Claude Code can send `/compact` to a running session, so the
 hook lowers the session's own compact limit for about two seconds: it writes
