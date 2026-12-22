@@ -172,7 +172,9 @@ test('a settings file that cannot be changed right now leaves the hook on withou
   assert.equal(w.recycle.rowState(row({ status: 'busy' })).blocked, null);
   fs.rmdirSync(w.file + '.bak-session-board');
   w.recycle.refreshHook();
-  assert.equal(w.recycle.rowState(row()).blocked, null, 'the event is in: the mark counts');
+  assert.match(w.recycle.rowState(row()).blocked, /next start/, 'the event is in, but the session may have changed its folder before: its old mark says nothing');
+  listen(w);
+  assert.equal(w.recycle.rowState(row()).blocked, null, 'a mark from now on counts');
 });
 
 test('a session that started under an older hook is offered a recycle only while it works, and the refusal says so', (t) => {

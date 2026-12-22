@@ -126,6 +126,7 @@ function createRecycle(deps) {
     register();
   }
 
+  /** Our entries into settings.json. A mark from before says nothing: that session's watch may have gone with an event that was missing. */
   function register() {
     editSettings((settings) => {
       without(settings);
@@ -136,12 +137,14 @@ function createRecycle(deps) {
       }
       return settings;
     });
+    forgetListening();
   }
+  const forgetListening = () => fs.rmSync(path.join(root, 'listening'), { recursive: true, force: true });
 
   function turnOff() {
     if (requests().some((r) => hookApi.ACTIVE.has(r.req.phase))) return { ok: false, message: 'a session is being recycled right now; try again in a minute' };
     editSettings(without);
-    fs.rmSync(path.join(root, 'listening'), { recursive: true, force: true });   // a watch may go with its hook: a session listens again after its next start
+    forgetListening();                                      // a watch may go with its hook: a session listens again after its next start
     return { ok: true };
   }
 
