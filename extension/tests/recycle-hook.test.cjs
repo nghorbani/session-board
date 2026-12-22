@@ -97,6 +97,31 @@ test('session start: names the request file to watch and leaves the mark that th
   assert.ok(fs.statSync(path.dirname(w.store.requestFile(A))).isDirectory(), 'the watched folder exists before the watch starts, or the click is never seen');
 });
 
+test('a folder change: the hook names the request file again, for the change drops the watch the start had set', async (t) => {
+  const w = world(t);
+  await w.hook('SessionStart', { source: 'startup' });
+  const started = w.store.listeningSince(A);
+  await sleep(5);
+  const r = await w.hook('CwdChanged', { cwd: path.join(w.project, 'sub'), old_cwd: w.project, new_cwd: path.join(w.project, 'sub') });
+  assert.equal(r.code, 0);
+  assert.deepEqual(JSON.parse(r.out), { hookSpecificOutput: { hookEventName: 'CwdChanged', watchPaths: [w.store.requestFile(A)] } });
+  assert.ok(w.store.listeningSince(A) > started, 'the mark is renewed');
+  assert.ok(fs.statSync(path.dirname(w.store.requestFile(A))).isDirectory());
+  w.click();
+  const again = await w.hook('CwdChanged', { old_cwd: path.join(w.project, 'sub'), new_cwd: w.project });
+  assert.deepEqual([again.code, w.phase()], [0, 'requested'], 'a request that waits is left to the end of the turn');
+});
+
+test('a mark of a hook without the folder change event counts as none: nobody knows whether its watch is still there', (t) => {
+  const w = world(t);
+  const file = path.join(w.root, 'listening', A + '.json');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ at: Date.now() }));   // as version 1 wrote it
+  assert.equal(w.store.listeningSince(A), null);
+  w.store.markListening(A);
+  assert.ok(w.store.listeningSince(A) > 0);
+});
+
 test('a click reaches the session once: the save text goes out with exit 2, the second event of the same click says nothing', async (t) => {
   const w = world(t);
   assert.equal(w.click().ok, true);

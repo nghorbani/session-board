@@ -1,12 +1,12 @@
 'use strict';
 /*
  * Recycle context, the hook side. Claude Code runs this file as a hook (the board copies it to
- * DATA_DIR/recycle/hook.cjs and registers it for five events); the board requires it for the
+ * DATA_DIR/recycle/hook.cjs and registers it for six events); the board requires it for the
  * records both sides read. It is the one owner of their format:
  *
  *   requests/<session>.json      { id, phase, pid, at, times, reason, checkpoint, normal, manual, failedAt }
  *   requests/<session>.<id>.taken   left by the one hook run that took the request
- *   listening/<session>.json     { at }: this session's start named its request file to watch
+ *   listening/<session>.json     { at, v }: this session's start or last folder change named its request file to watch
  *   locks/<hash>.json            the settings file of one project folder, while a limit of ours is in it
  *   locks/<hash>.json.busy       someone takes, undoes or releases that lock right now
  *   seen/<session>               the last limit the session's own ConfigChange hook saw
@@ -17,6 +17,9 @@
  *     ──next request──▶ Claude Code compacts; PreCompact puts the limit back before it runs
  *     ──SessionStart(compact)──▶ key and lock gone, checkpoint into the fresh context: done
  *   no checkpoint, no reload, no compact, process gone ──▶ failed, with the reason
+ *
+ * Claude Code drops the watched files that a hook named when the session changes its folder, so
+ * CwdChanged names the request file again; without it an idle session sees no click after a cd.
  *
  * Nothing can send /compact to a running session from outside, and autoCompactWindow is read only
  * when a session starts. CLAUDE_CODE_AUTO_COMPACT_WINDOW in the `env` of the project folder's
@@ -32,7 +35,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
-const HOOK_VERSION = 1;                        // a board only replaces an installed hook of the same or a lower version
+const HOOK_VERSION = 2;                        // a board only replaces an installed hook of the same or a lower version
 const VAR = 'CLAUDE_CODE_AUTO_COMPACT_WINDOW';
 const LOW = '100001';                          // Claude Code takes 100000 and up; the odd number is ours, so a limit the user set is never taken for it
 const UNDO = 'auto';
@@ -104,7 +107,7 @@ function expired(req, o) {
   if (!req || !ACTIVE.has(req.phase)) return null;
   if (!o.alive) return 'the session ended';
   const age = o.now - Number((req.times && req.times[req.phase]) || req.at || 0);
-  if (req.phase === 'requested') return age > PICKUP_MS && (o.status === 'idle' || o.status === undefined) ? 'the session did not take the request' : null;
+  if (req.phase === 'requested') return age > PICKUP_MS && (o.status === 'idle' || o.status === undefined) ? 'the session did not take the request; click again while it works' : null;
   if (req.phase === 'saving') {                // no hook runs when the user stops a turn, so an idle session is the only sign of it
     if (age > WAKE_MS && o.status === 'idle') return 'it was interrupted while it saved';
     return age > SAVING_MS ? 'the session wrote no checkpoint within an hour' : null;
@@ -207,9 +210,10 @@ function createStore(root, opts) {
   /** The folder has to be there before Claude Code starts to watch a file in it: in a missing one it sees nothing later either. */
   function markListening(id) {
     fs.mkdirSync(dir('requests'), { recursive: true });
-    writeJson(listeningFile(id), { at: Date.now() });
+    writeJson(listeningFile(id), { at: Date.now(), v: HOOK_VERSION });
   }
-  function listeningSince(id) { const r = readJson(listeningFile(id)); return r && Number(r.at) > 0 ? Number(r.at) : null; }
+  /** Null also for a mark of version 1, which did not set the watch again after a folder change: it may be gone. */
+  function listeningSince(id) { const r = readJson(listeningFile(id)); return r && Number(r.v) >= 2 && Number(r.at) > 0 ? Number(r.at) : null; }
 
   // -- the limit in a project folder's settings ----------------------------------------------
 
@@ -518,11 +522,15 @@ function handle(input, store, env) {
   }
 
   if (subagent) return null;
+  /** Claude Code's answer with the file to watch; every one replaces the list of the one before. */
+  const watch = () => { store.markListening(id); return { hookEventName: ev, watchPaths: [store.requestFile(id)] }; };
+  const print = (out) => ({ print: JSON.stringify({ hookSpecificOutput: out }) });
+  if (ev === 'CwdChanged') return print(watch());                // a click that comes meanwhile waits for the end of the turn
+
   const req = store.readRequest(id);
 
   if (ev === 'SessionStart') {
-    const out = { hookEventName: 'SessionStart', watchPaths: [store.requestFile(id)] };
-    store.markListening(id);
+    const out = watch();
     if (input.source === 'compact') {
       const lock = store.readLock(localFile);
       if (mine(lock)) finish(lock, limit === LOW);               // low still: the undo before the compact did not get through
@@ -537,7 +545,7 @@ function handle(input, store, env) {
     }
     const file = store.lockFile(localFile);
     if (store.sweepLock(file, Date.now()) === 'undone') { sleep(SETTLE_MS + 200); store.sweepLock(file, Date.now()); }
-    return { print: JSON.stringify({ hookSpecificOutput: out }) };
+    return print(out);
   }
 
   if (!req) return null;

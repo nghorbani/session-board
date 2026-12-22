@@ -1104,9 +1104,9 @@ class BoardProvider {
     const choice = await vscode.window.showInformationMessage('Turn on Recycle context?', {
       modal: true,
       detail: 'One click saves what a session is doing, compacts its context in the same process and lets it go on.\n\n'
-        + 'This adds a hook of the board to five events in your Claude Code settings.json (SessionStart, FileChanged, Stop, ConfigChange, PreCompact). '
+        + 'This adds a hook of the board to six events in your Claude Code settings.json (SessionStart, CwdChanged, FileChanged, Stop, ConfigChange, PreCompact). '
         + 'A copy of the file is kept beside it, and "Session Board: Turn Off Recycle Context" takes the hook out again.\n\n'
-        + 'Sessions that are open now can use it from their next start, resume or compact on, or while they work.',
+        + 'Sessions that are open now can use it while they work, or from their next start, resume, compact or folder change on.',
     }, 'Turn on');
     if (choice !== 'Turn on') return false;
     core.recycle.turnOn();
@@ -1133,7 +1133,7 @@ class BoardProvider {
     try {
       result = await this.turnOnRecycle() ? core.recycle.request(row) : { ok: false, code: 'cancelled', message: '' };
       if (!wasOn && result.code === 'later') {                  // the usual first click: turned on as asked, and not a failure
-        vscode.window.showInformationMessage('Recycle context is on. ' + (row.title || row.name) + ' was open before, so it can use it from its next start, resume or compact on, or while it works.');
+        vscode.window.showInformationMessage('Recycle context is on. ' + (row.title || row.name) + ' was open before, so it can use it while it works, or from its next start, resume, compact or folder change on.');
         result = { ok: false, code: 'turned-on', message: '' };
       }
     } catch (e) {

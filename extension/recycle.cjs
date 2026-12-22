@@ -3,7 +3,7 @@
  * Recycle context, the board side: turns the hook on and off, says what a row may ask for, writes
  * the request and ends one nobody will answer. The records and their rules are recycle-hook.cjs's.
  *
- *   turnOn  ──▶ hook.cjs copied to DATA_DIR/recycle ──▶ five entries in ~/.claude/settings.json
+ *   turnOn  ──▶ hook.cjs copied to DATA_DIR/recycle ──▶ six entries in ~/.claude/settings.json
  *   request ──▶ requests/<session>.json ──▶ the hook takes it from there
  *   sweep   ──▶ at every poll: a request past its time fails, a folder left on our limit is cleaned
  *
@@ -19,16 +19,20 @@ const hookApi = require('./recycle-hook.cjs');
 const MIN_TOKENS = 120000;                    // the low limit compacts from about 67k on; below this a recycle gains little
 const FAILED_SHOWN_MS = 30 * 60 * 1000;
 const HOOK_SOURCE = path.join(__dirname, 'recycle-hook.cjs');
-const LATER = 'it was open before this was turned on: from its next start, resume or compact on, or while it works';
+const LATER = 'it was open before this was turned on or updated: click while it works, or from its next start, resume, compact or folder change on';
 
 /** The events the hook needs, with what each entry carries beside the command. `timeout` is in seconds. */
 const EVENTS = {
   SessionStart: { hook: { timeout: 30 } },
+  CwdChanged: { hook: { timeout: 30 } },                                     // a folder change drops the watch: this one sets it again
   FileChanged: { hook: { timeout: 30, asyncRewake: true } },                 // asyncRewake: exit 2 wakes an idle session
   Stop: { hook: { timeout: 120 } },                                          // it may wait a minute for another session of the folder
   ConfigChange: { matcher: 'local_settings', hook: { timeout: 30 } },
   PreCompact: { matcher: 'auto', hook: { timeout: 30 } },
 };
+
+/** Without one of these it counts as off: other sessions of a folder would not be safe. CwdChanged came later, and refreshHook adds it. */
+const NEEDED = Object.keys(EVENTS).filter((ev) => ev !== 'CwdChanged');
 
 const versionOf = (text) => Number((/const HOOK_VERSION = (\d+);/.exec(text || '') || [])[1] || 0);
 
@@ -44,7 +48,7 @@ function createRecycle(deps) {
   const settingsFile = path.join(deps.claudeDir, 'settings.json');
   const store = hookApi.createStore(root, { patience: 0 });                 // the extension host must not wait; the next poll tries again
   const nodeVersion = deps.nodeVersion || nodeOnPath;
-  let cached = { key: null, on: false };
+  let cached = { key: null, on: false, complete: false };
 
   // -- on and off --------------------------------------------------------------------------
 
@@ -52,18 +56,19 @@ function createRecycle(deps) {
   const groupsOf = (settings, ev) => (settings.hooks && Array.isArray(settings.hooks[ev]) ? settings.hooks[ev] : []);
   const hasOurs = (settings, ev) => groupsOf(settings, ev).some((g) => g && Array.isArray(g.hooks) && g.hooks.some(isOurs));
 
-  /** On means all five events: with a guard missing, other sessions of a folder would not be safe. */
-  function state() {
-    if (!deps.supported) return null;
+  /** What settings.json holds of ours: { on, complete }, read again when the file changed. */
+  function registered() {
     let key = null;
     try { const st = fs.statSync(settingsFile); key = st.mtimeMs + ':' + st.size; } catch (_) { /* no file: off */ }
     if (key !== cached.key || key === null) {
-      let on = false;
-      try { const s = JSON.parse(fs.readFileSync(settingsFile, 'utf8')); on = Object.keys(EVENTS).every((ev) => hasOurs(s, ev)); } catch (_) { /* missing, or does not parse: off */ }
-      cached = { key, on };
+      const has = (events) => events.every((ev) => hasOurs(s, ev));
+      let s = null;
+      try { s = JSON.parse(fs.readFileSync(settingsFile, 'utf8')); } catch (_) { /* missing, or does not parse: off */ }
+      cached = { key, on: Boolean(s) && has(NEEDED), complete: Boolean(s) && has(Object.keys(EVENTS)) };
     }
-    return { on: cached.on };
+    return cached;
   }
+  const state = () => (deps.supported ? { on: registered().on } : null);
 
   /** Take our entries out, and only what becomes empty by that. */
   function without(settings) {
@@ -105,13 +110,21 @@ function createRecycle(deps) {
     const there = store.readText(hookFile);
     if (there !== own && versionOf(there) <= versionOf(own)) store.writeText(hookFile, own);
   }
-  /** After an update of the board: the hook that is registered follows. */
-  function refreshHook() { if (deps.supported && state().on) installHook(); }
+  /** After an update of the board: the hook that is registered follows, and an event it did not have yet is added. */
+  function refreshHook() {
+    if (!deps.supported || !registered().on) return;
+    installHook();
+    if (!registered().complete) register();
+  }
 
   function turnOn() {
     if (!deps.supported) throw new Error('Recycle context works on Windows only');
     if (!nodeVersion()) throw new Error('Recycle context needs Node.js: `node` was not found on the PATH');
     installHook();
+    register();
+  }
+
+  function register() {
     editSettings((settings) => {
       without(settings);
       settings.hooks = settings.hooks || {};
