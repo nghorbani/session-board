@@ -177,6 +177,21 @@ test('a settings file that cannot be changed right now leaves the hook on withou
   assert.equal(w.recycle.rowState(row()).blocked, null, 'a mark from now on counts');
 });
 
+test('old marks that cannot be removed leave the update open, so the next try removes them before the event counts as in', (t) => {
+  const w = world(t, MINE);
+  w.recycle.turnOn();
+  const s = w.json();
+  delete s.hooks.CwdChanged;
+  fs.writeFileSync(w.file, JSON.stringify(s));
+  listen(w);
+  const held = t.mock.method(fs, 'rmSync', () => { throw Object.assign(new Error('in use'), { code: 'EPERM' }); });
+  assert.throws(() => w.recycle.refreshHook(), /in use/);
+  held.mock.restore();
+  assert.equal(w.json().hooks.CwdChanged, undefined);
+  w.recycle.refreshHook();
+  assert.match(w.recycle.rowState(row()).blocked, /next start/, 'the old mark is gone');
+});
+
 test('a session that started under an older hook is offered a recycle only while it works, and the refusal says so', (t) => {
   const w = world(t, MINE);
   w.recycle.turnOn();

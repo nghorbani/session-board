@@ -126,8 +126,12 @@ function createRecycle(deps) {
     register();
   }
 
-  /** Our entries into settings.json. A mark from before says nothing: that session's watch may have gone with an event that was missing. */
+  /**
+   * Our entries into settings.json. A mark from before says nothing, as that session's watch may have gone with an event
+   * that was missing: the marks go first, so a removal that fails leaves the entries incomplete for the next try.
+   */
   function register() {
+    forgetListening();
     editSettings((settings) => {
       without(settings);
       settings.hooks = settings.hooks || {};
@@ -137,7 +141,6 @@ function createRecycle(deps) {
       }
       return settings;
     });
-    forgetListening();
   }
   const forgetListening = () => fs.rmSync(path.join(root, 'listening'), { recursive: true, force: true });
 
