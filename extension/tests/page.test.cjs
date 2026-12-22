@@ -1731,7 +1731,7 @@ test('page: one 24 px line per row; the light shows the state by shape (diamond 
   await page.close();
 });
 
-test('page: a hovered row shows how full its context is, left of its buttons, and the tooltip has the count, also on an ended row; nothing moves; the number past the save line is not shown twice', opts, async () => {
+test('page: a hovered row shows how full its context is, left of its buttons, and the tooltip has the count, also on an ended row; nothing moves; past the save line the hovered number takes over from the standing one, which the buttons cover, in its colour', opts, async () => {
   fake.calls.length = 0;
   const snap = snapshotOf([
     row(A, 'A session with a title long enough to reach the buttons of its row', 'idle', { contextTokens: 34000 }),
@@ -1742,7 +1742,7 @@ test('page: a hovered row shows how full its context is, left of its buttons, an
   const page = await openPage();
   await page.until((x) => x.rows.length === 4, 'the rows');
   const look = (id) => page.eval('(function () { var r = document.querySelector(' + JSON.stringify(rowSel(id)) + '); var h = r.querySelector(".hctx"), b = r.querySelector(".hov button"), t = r.querySelector(".title").getBoundingClientRect(); var box = h && h.getBoundingClientRect();'
-    + ' return { text: h ? h.textContent : null, said: h ? h.getAttribute("aria-label") : null, shown: h ? getComputedStyle(h).display !== "none" && getComputedStyle(h).opacity === "1" : false, left: h && b ? Math.round(box.right) <= Math.round(b.getBoundingClientRect().left) : null, title: Math.round(t.width), strip: getComputedStyle(r.querySelector(".hov")).backgroundColor, tip: r.title.split(String.fromCharCode(10)) }; })()');
+    + ' return { text: h ? h.textContent : null, said: h ? h.getAttribute("aria-label") : null, shown: h ? getComputedStyle(h).display !== "none" && getComputedStyle(h).opacity === "1" : false, left: h && b ? Math.round(box.right) <= Math.round(b.getBoundingClientRect().left) : null, title: Math.round(t.width), strip: getComputedStyle(r.querySelector(".hov")).backgroundColor, colour: h ? getComputedStyle(h).color : null, standing: (function (c) { return c ? { shown: getComputedStyle(c).visibility === "visible" && getComputedStyle(c).display !== "none", colour: getComputedStyle(c).color } : null; })(r.querySelector(".ctxn")), tip: r.title.split(String.fromCharCode(10)) }; })()');
   await page.pointer('#counts', 'move');
   const still = await look(A);
   assert.deepEqual([still.shown, still.strip], [false, 'rgba(0, 0, 0, 0)'], 'not before the row is pointed at');
@@ -1754,8 +1754,12 @@ test('page: a hovered row shows how full its context is, left of its buttons, an
   await page.pointer(rowSel(B) + ' .title', 'move');
   const none = await look(B);
   assert.deepEqual([none.text, none.tip.some((x) => x.startsWith('context'))], [null, false], 'no count, nothing said');
+  const full = await look(D);
+  assert.deepEqual([full.standing.shown, full.shown], [true, false], 'past the save line a number stands on the row');
   await page.pointer(rowSel(D) + ' .title', 'move');
-  assert.deepEqual([(await look(D)).shown, (await look(D)).tip[1]], [false, 'context 95.0k of 100k (95%)'], 'the number of the save line shows already');
+  const taken = await look(D);
+  assert.deepEqual([taken.standing.shown, taken.shown, taken.text, taken.colour, taken.tip[1]], [false, true, '95%', full.standing.colour, 'context 95.0k of 100k (95%)'], 'hovered: one number, beside the buttons, still amber');
+  assert.notEqual(taken.colour, over.colour);
   await page.pointer(rowSel(F) + ' .title', 'move');
   const past = await look(F);
   assert.deepEqual([past.text, past.shown, past.tip[1]], ['62%', true, 'context 62.0k of 100k (62%)'], 'an ended one: how full it was');

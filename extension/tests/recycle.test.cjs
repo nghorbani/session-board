@@ -165,6 +165,14 @@ test('a settings file that cannot be changed right now leaves the hook on withou
   fs.renameSync(w.file + '.bak-session-board.dir', w.file + '.bak-session-board');   // a folder where the copy goes: the write throws
   assert.throws(() => w.recycle.refreshHook());
   assert.deepEqual([w.read() === now, w.recycle.state()], [true, { on: true }]);
+  // the new hook is in place, so a session that starts now leaves a good mark, but nothing sets its watch again after a folder change
+  listen(w);
+  assert.match(w.recycle.rowState(row()).blocked, /while it works.*Turn On Recycle Context/);
+  assert.equal(w.recycle.request(row()).ok, false);
+  assert.equal(w.recycle.rowState(row({ status: 'busy' })).blocked, null);
+  fs.rmdirSync(w.file + '.bak-session-board');
+  w.recycle.refreshHook();
+  assert.equal(w.recycle.rowState(row()).blocked, null, 'the event is in: the mark counts');
 });
 
 test('a session that started under an older hook is offered a recycle only while it works, and the refusal says so', (t) => {

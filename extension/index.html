@@ -231,10 +231,10 @@
   .row .sid.named .np { min-width: 0; overflow: hidden; text-overflow: ellipsis; }   /* the folder part gives way */
   .row .sid.named .ns { flex: none; }                                                   /* the two hex that tell the sessions of a folder apart stay */
   @container (max-width: 380px) { .row .sid.named { max-width: 74px; } }
-  /* the id and the time; the context, Recycle, Mute and Archive are laid over what lies left of them (the marks, the end of the title) while the row is
+  /* the id and the time; the context, Recycle, Mute and Archive are laid over what lies left of them (the marks, the standing context number, the end of the title) while the row is
      hovered or focused. The marks stay outside, so the muted mark that comes and goes never moves the buttons from under the pointer */
   .row .tail { flex: none; position: relative; display: flex; align-items: center; gap: 6px; height: 24px; }
-  .row:hover .line:has(> .tail > .hov) > .mark, .row:focus-within .line:has(> .tail > .hov) > .mark, .row.menu-open .line:has(> .tail > .hov) > .mark { visibility: hidden; }
+  .row:hover .line:has(> .tail > .hov) > :is(.mark, .ctxn), .row:focus-within .line:has(> .tail > .hov) > :is(.mark, .ctxn), .row.menu-open .line:has(> .tail > .hov) > :is(.mark, .ctxn) { visibility: hidden; }
   .row .hov { position: absolute; right: calc(100% + 2px); top: 0; display: flex; gap: 2px; }
   .row .hov button, .row .hctx {
     flex: none; width: 24px; height: 24px; padding: 0; margin: 0; opacity: 0;   /* not hidden: a render gives the focus back to it */
@@ -246,8 +246,8 @@
   .row .hov svg { width: 14px; height: 14px; }
   .row:hover .hov > *, .row:focus-within .hov > *, .row.menu-open .hov > * { opacity: 1; }
   .row .hctx { width: auto; padding: 0 4px; font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .row .ctxn ~ .tail .hctx { display: none; }   /* past the save line the number is on the row already, but not on a narrow one */
-  @container (max-width: 340px) { .row .ctxn ~ .tail .hctx { display: flex; } }
+  .row .hctx.warn { color: var(--warn); }
+  .row .hctx.crit { color: var(--crit); }
   .row .hov button:hover { background: color-mix(in srgb, var(--text) 12%, transparent); }
   .row .hov button[aria-disabled="true"] { color: var(--dim); cursor: default; }
   .tm { flex: none; position: relative; width: 24px; height: 24px; display: flex; align-items: center; justify-content: flex-end; }
@@ -707,22 +707,22 @@ function statusLine(s, light, muted) {
   return line;
 }
 
-/** How full a session's context is: { short: '34%', full: '310k of 920k (34%)' }, the count alone without a compact limit, null when it is not known. */
+/**
+ * How full a session's context is: { short: '34%', full: '310k of 920k (34%)', lvl }, null when it is not known.
+ * lvl: 'warn' from the save line on, 'crit' from the compact line on, else ''. Without a compact limit it is the count alone.
+ */
 function ctxOf(s, limits) {
   if (s.contextTokens == null) return null;
   var count = fmtTokens(s.contextTokens);
-  if (!limits.compact) return { short: count, full: count };
+  if (!limits.compact) return { short: count, full: count, lvl: '' };
   var pct = Math.min(100, Math.round(s.contextTokens / limits.compact * 100)) + '%';
-  return { short: pct, full: count + ' of ' + fmtTokens(limits.compact) + ' (' + pct + ')' };
+  return { short: pct, full: count + ' of ' + fmtTokens(limits.compact) + ' (' + pct + ')', lvl: s.contextTokens >= limits.compact ? 'crit' : limits.save && s.contextTokens >= limits.save ? 'warn' : '' };
 }
 
-/** The context as a number that stays on the row: only from the save line (warn) and the compact line (crit) on. */
-function ctxNumber(s, limits, opts) {
-  var ctx = ctxOf(s, limits);
-  if (opts.past || !ctx || !limits.compact) return '';
-  var lvl = s.contextTokens >= limits.compact ? 'crit' : limits.save && s.contextTokens >= limits.save ? 'warn' : '';
-  if (!lvl) return '';
-  return '<span class="ctxn ' + lvl + '" title="context ' + esc(ctx.full) + (lvl === 'crit' ? ', at the compact line' : ', past the save line') + '">' + ctx.short + '</span>';
+/** The context as a number that stays on the row: only from the save line on. */
+function ctxNumber(ctx, opts) {
+  if (opts.past || !ctx || !ctx.lvl) return '';
+  return '<span class="ctxn ' + ctx.lvl + '" title="context ' + esc(ctx.full) + (ctx.lvl === 'crit' ? ', at the compact line' : ', past the save line') + '">' + ctx.short + '</span>';
 }
 
 /*
@@ -883,7 +883,7 @@ function rowHtml(s, limits, opts) {
     if (recycleOffered(s, opts) && !s.recycle.blocked && !RECYCLE_WORDS[recyclePhase(s)] && !(pe && pe.kind === 'pending')) {
       rcyc = '<button class="rec" data-act="recycle" tabindex="-1" aria-label="Recycle context" title="recycle context: it saves what it is doing, compacts and goes on">' + RECYCLE_ICON + '</button>';
     }
-    hov = (ctx ? '<span class="hctx" role="img" aria-label="context ' + esc(ctx.full) + '">' + esc(ctx.short) + '</span>' : '') + rcyc + bell + arch;
+    hov = (ctx ? '<span class="hctx ' + ctx.lvl + '" role="img" aria-label="context ' + esc(ctx.full) + '">' + esc(ctx.short) + '</span>' : '') + rcyc + bell + arch;
     var age = note ? '<span class="age note' + (flashing ? '' : ' busy') + '">' + esc(note) + '</span>' : '<span class="age">' + esc(fmtAge(rowMinutes(s))) + '</span>';
     var short = shortName(s);
     tail = '<button class="sid' + (short ? ' named' : '') + '" data-act="copyval" data-key="sid" data-copy="' + esc(short || sid) + '" title="'
@@ -906,7 +906,7 @@ function rowHtml(s, limits, opts) {
     + '<span class="light ' + light + '" role="img" aria-label="' + esc(statusWords(s, light)) + '" title="' + esc(line) + '"></span>'
     + '<span class="' + h.cls + '">' + (opts.past ? markQuery(h.text, opts.query) : esc(h.text)) + '</span>'
     + (opts.tag ? '<span class="wtag" title="' + esc('VS Code window ' + opts.tag) + '">' + esc(opts.tag) + '</span>' : '')
-    + (recycleHtml(s, opts) || ctxNumber(s, limits, opts)) + marks + '<span class="tail">' + (hov ? '<span class="hov">' + hov + '</span>' : '') + tail + '</span>'
+    + (recycleHtml(s, opts) || ctxNumber(ctx, opts)) + marks + '<span class="tail">' + (hov ? '<span class="hov">' + hov + '</span>' : '') + tail + '</span>'
     + '<span class="sr" id="' + esc(stId) + '">' + esc(line) + '</span>'
     + '</div>'
     + (pe && pe.kind === 'error' ? '<div class="rowerr">' + esc(pe.message || 'failed') + '</div>' : '')

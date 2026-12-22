@@ -21,6 +21,8 @@ const FAILED_SHOWN_MS = 30 * 60 * 1000;
 const HOOK_SOURCE = path.join(__dirname, 'recycle-hook.cjs');
 const LATER = 'it was open before this was turned on or updated: click while it works, or from its next start, resume, compact or folder change on';
 
+const OUTDATED = 'the last update of its hook did not get into settings.json: click while it works, or run "Session Board: Turn On Recycle Context"';
+
 /** The events the hook needs, with what each entry carries beside the command. `timeout` is in seconds. */
 const EVENTS = {
   SessionStart: { hook: { timeout: 30 } },
@@ -163,6 +165,7 @@ function createRecycle(deps) {
     if (!row.window) return 'only for sessions in a VS Code window';
     if (!(Number(row.contextTokens) >= MIN_TOKENS)) return 'its context is under 120k tokens';
     if (row.status === 'waiting') return 'it waits for your answer first';
+    if (on && row.status !== 'busy' && !registered().complete) return OUTDATED;   // a folder change would drop the watch, whatever the mark says
     if (on && row.status !== 'busy' && !listens(row)) return LATER;
     return null;
   }

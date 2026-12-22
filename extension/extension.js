@@ -1118,6 +1118,7 @@ class BoardProvider {
   async setRecycle(on) {
     try {
       const r = on ? { ok: await this.turnOnRecycle() } : core.recycle.turnOff();
+      if (on && r.ok) core.recycle.refreshHook();           // on already: an update that failed at the start gets another try
       if (r.ok) vscode.window.showInformationMessage('Recycle context is ' + (on ? 'on.' : 'off.'));
       else if (r.message) vscode.window.showWarningMessage('Recycle context was not turned off: ' + r.message);
     } catch (e) {

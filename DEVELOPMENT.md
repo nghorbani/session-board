@@ -652,7 +652,8 @@ real `claude` call; new page behaviour gets a scripted snapshot in the page suit
     `CwdChanged`, counts as none, and `blockedFor()` then offers a recycle only while the session
     works. `state().on` needs the five events of 0.15.0; `refreshHook()` adds a missing
     `CwdChanged` when the board starts, after the hook file, so no window runs the event with an
-    old hook.
+    old hook. While that has not worked (`registered().complete` is false) an idle session is
+    refused whatever its mark says; the Turn On command tries it again.
   - `autoCompactWindow` is read once, at a session's start. The variable
     `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in the `env` of the project's `settings.local.json`
     reaches running sessions within about a second; taking it out does not undo it, `auto` or an

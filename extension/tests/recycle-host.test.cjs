@@ -22,7 +22,7 @@ function fakeRecycle(o) {
   f.request = (r) => { f.calls.push(['request', r && r.sessionId]); return f.answer || { ok: true, id: 'r1' }; };
   f.requestOf = () => f.req;
   f.requestGone = () => f.gone;
-  f.refreshHook = () => {};
+  f.refreshHook = () => { if (f.on && f.refreshError) throw new Error(f.refreshError); f.calls.push('refresh'); };
   return f;
 }
 function start(o, rows) {
@@ -48,6 +48,16 @@ test('off: the first click asks; No changes nothing, Turn on turns it on and goe
   assert.equal(vscode.__infos.length, 2);
   await b.provider.onMessage({ type: 'recycle', sessionId: A });
   assert.equal(vscode.__infos.length, 2, 'on: it does not ask again');
+});
+
+test('the Turn On command while it is on: brings the hook up to date, and says why when it cannot', async () => {
+  const b = start({ on: true });
+  b.recycle.calls.length = 0;                          // the start of the board does it too
+  await vscode.__commands['sessionBoard.recycleOn']();
+  assert.deepEqual([b.recycle.calls, vscode.__infos.pop()], [['refresh'], 'Recycle context is on.']);
+  b.recycle.refreshError = 'settings.json keeps changing; try again';
+  await vscode.__commands['sessionBoard.recycleOn']();
+  assert.match(vscode.__errors.pop(), /keeps changing/);
 });
 
 test('the first click on a session that was open before: it is on now, and the message says from when this one can use it', async () => {
