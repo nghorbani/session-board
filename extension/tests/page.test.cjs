@@ -35,7 +35,7 @@ const fixtureClock = { now: Date.now() };
 test.beforeEach(() => { fixtureClock.now = Date.now(); });
 const ago = (minutes) => fixtureClock.now - minutes * 60000;   // the time of a last message that many minutes back
 function row(sessionId, title, status, extra) {
-  const r = Object.assign({ sessionId, title, status, waitingFor: status === 'waiting' ? 'permission prompt' : null, name: null, lastPrompt: null, cwd: 'C:\\code\\x', window: { id: 1, label: 'x' }, activityAt: ago(1), workingSince: null, lockSlot: null, contextTokens: 1000, pct: 1, transcriptPath: null, kind: 'interactive', pid: 100, archived: false }, extra);
+  const r = Object.assign({ sessionId, title, status, waitingFor: status === 'waiting' ? 'permission prompt' : null, name: null, lastPrompt: null, cwd: 'C:\\code\\x', window: { id: 1, label: 'x' }, activityAt: ago(1), workingSince: null, lockSlot: null, contextTokens: 1000, transcriptPath: null, kind: 'interactive', pid: 100, archived: false }, extra);
   if (r.status === 'busy' && r.workingSince == null) r.workingSince = r.activityAt;   // a busy row works since its last message unless the test says otherwise
   return r;
 }
@@ -697,7 +697,7 @@ test('page: every row shows the first 8 characters of its id, and a click copies
   assert.equal(fake.calls.filter((c) => /^\/api\/(focus|seen)\//.test(c.path)).length, 0, 'the id click does not open the session');
   await page.act(A, 'details');
   s = await page.until((x) => x.details.length === 1, 'the details line');
-  assert.equal(s.details[0], A + '=statusidle 1mid' + A + 'started2026-11-09 13:05 · pid100 · windowwebappcontext1.0k / 100ktranscriptC:\\p\\x\\' + A + '.jsonl');
+  assert.equal(s.details[0], A + '=statusidle 1mid' + A + 'started2026-11-09 13:05 · pid100 · windowwebappcontext1.0k of 100k (1%)transcriptC:\\p\\x\\' + A + '.jsonl');
   await page.eval('window.__copied = null; true');
   await page.click(rowSel(A) + ' .details .copyval');
   s = await page.until((x) => x.copied === A, 'the id in the details copied');
@@ -1700,8 +1700,8 @@ test('page: one 24 px line per row; the light shows the state by shape (diamond 
     row(A, 'Waits', 'waiting', { statusUpdatedAt: at - 4 * 60000, activityAt: at - 4 * 60000 }),
     row(B, 'Works', 'busy', { pid: 200, workingSince: at - 100000, activityAt: at - 100000 }),
     row(C, 'Answered', 'idle', { pid: 300, unseen: true, unseenAt: at - 2 * 60000, activityAt: at - 2 * 60000 }),
-    row(D, 'Rests', 'idle', { pid: 400, activityAt: at - 3 * 60000, contextTokens: 95000, pct: 95 }),
-    row(E, 'Full', 'idle', { pid: 500, activityAt: at - 5 * 60000, contextTokens: 100000, pct: 100 }),
+    row(D, 'Rests', 'idle', { pid: 400, activityAt: at - 3 * 60000, contextTokens: 95000 }),
+    row(E, 'Full', 'idle', { pid: 500, activityAt: at - 5 * 60000, contextTokens: 100000 }),
   ];
   snap.ended = [ended(F, 'Was open', { kept: true, activityAt: at - 6 * 60000 }), ended(H, 'Long done', { activityAt: at - 60 * 60000 })];
   fake.snapshot = snap;
@@ -1728,6 +1728,50 @@ test('page: one 24 px line per row; the light shows the state by shape (diamond 
   assert.deepEqual([g(B).shape.w, g(D).shape.w], ['7px', '6px'], 'working a dot, idle a smaller one');
   assert.deepEqual([parseFloat(g(F).shape.border) >= 1, g(H).shape.display], [true, 'none'], 'kept a ring, ended no light');
   assert.deepEqual([g(D).ctx, g(D).ctxLevel, g(E).ctx, g(E).ctxLevel, g(B).ctx], ['95%', 'ctxn warn', '100%', 'ctxn crit', null], 'past the save line warn, at the compact line crit, else nothing');
+  await page.close();
+});
+
+test('page: a hovered row shows how full its context is, left of its buttons, and the tooltip has the count, also on an ended row; nothing moves; past the save line the hovered number takes over from the standing one, which the buttons cover, in its colour', opts, async () => {
+  fake.calls.length = 0;
+  const snap = snapshotOf([
+    row(A, 'A session with a title long enough to reach the buttons of its row', 'idle', { contextTokens: 34000 }),
+    row(B, 'No count yet', 'idle', { pid: 200, contextTokens: null }),
+    row(D, 'Nearly full', 'idle', { pid: 400, contextTokens: 95000 }),
+  ], Object.assign({ ended: [ended(F, 'Ended', { contextTokens: 62000 })] }, auto));
+  fake.snapshot = snap;
+  const page = await openPage();
+  await page.until((x) => x.rows.length === 4, 'the rows');
+  const look = (id) => page.eval('(function () { var r = document.querySelector(' + JSON.stringify(rowSel(id)) + '); var h = r.querySelector(".hctx"), b = r.querySelector(".hov button"), t = r.querySelector(".title").getBoundingClientRect(); var box = h && h.getBoundingClientRect();'
+    + ' return { text: h ? h.textContent : null, said: h ? h.getAttribute("aria-label") : null, shown: h ? getComputedStyle(h).display !== "none" && getComputedStyle(h).opacity === "1" : false, left: h && b ? Math.round(box.right) <= Math.round(b.getBoundingClientRect().left) : null, title: Math.round(t.width), strip: getComputedStyle(r.querySelector(".hov")).backgroundColor, colour: h ? getComputedStyle(h).color : null, standing: (function (c) { return c ? { shown: getComputedStyle(c).visibility === "visible" && getComputedStyle(c).display !== "none", colour: getComputedStyle(c).color } : null; })(r.querySelector(".ctxn")), tip: r.title.split(String.fromCharCode(10)) }; })()');
+  await page.pointer('#counts', 'move');
+  const still = await look(A);
+  assert.deepEqual([still.shown, still.strip], [false, 'rgba(0, 0, 0, 0)'], 'not before the row is pointed at');
+  await page.pointer(rowSel(A) + ' .title', 'move');
+  const over = await look(A);
+  assert.deepEqual([over.text, over.said, over.shown, over.left, over.title], ['34%', 'context 34.0k of 100k (34%)', true, true, still.title], 'on hover, left of the buttons, and the title keeps its width');
+  assert.notEqual(over.strip, 'rgba(0, 0, 0, 0)', 'the title does not show through between the number and the buttons');
+  assert.equal(over.tip[2], 'context 34.0k of 100k (34%)');
+  assert.equal(over.tip[1], await page.eval('document.querySelector(' + JSON.stringify(rowSel(A) + ' .title') + ').textContent'), 'the title, which the strip covers in a narrow side bar');
+  await page.pointer(rowSel(B) + ' .title', 'move');
+  const none = await look(B);
+  assert.deepEqual([none.text, none.tip.some((x) => x.startsWith('context'))], [null, false], 'no count, nothing said');
+  const full = await look(D);
+  assert.deepEqual([full.standing.shown, full.shown], [true, false], 'past the save line a number stands on the row');
+  await page.pointer(rowSel(D) + ' .title', 'move');
+  const taken = await look(D);
+  assert.deepEqual([taken.standing.shown, taken.shown, taken.text, taken.colour, taken.tip[2]], [false, true, '95%', full.standing.colour, 'context 95.0k of 100k (95%)'], 'hovered: one number, beside the buttons, still amber');
+  assert.notEqual(taken.colour, over.colour);
+  await page.pointer(rowSel(F) + ' .title', 'move');
+  const past = await look(F);
+  assert.deepEqual([past.text, past.shown, past.tip[2]], ['62%', true, 'context 62.0k of 100k (62%)'], 'an ended one: how full it was');
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 300, height: 800, deviceScaleFactor: 1, mobile: false }, page.sessionId);
+  await page.pointer(rowSel(D) + ' .title', 'move');
+  assert.deepEqual([(await look(D)).text, (await look(D)).shown], ['95%', true], 'a narrow row drops the number of the save line, so the hover shows it');
+  fake.snapshot = Object.assign({}, snap, { at: Date.now(), limits: { compact: null, save: null } });
+  await polls(2);
+  await page.pointer(rowSel(A) + ' .title', 'move');
+  const bare = await look(A);
+  assert.deepEqual([bare.text, bare.tip[2]], ['34.0k', 'context 34.0k'], 'no compact limit in the settings: the count alone');
   await page.close();
 });
 
@@ -2099,10 +2143,13 @@ test('page (webview): Recycle context is on the row and in its menu where it wou
   await page.pointer(rowSel(A) + ' .rec');
   look = await recycleLook(page, A);
   assert.deepEqual([look.button, look.phase], [false, 'pausing…'], 'at once, and no second press');
+  const seen = () => page.eval('(function () { var r = document.querySelector(' + JSON.stringify(rowSel(A)) + '); return Array.prototype.filter.call(r.querySelectorAll(".rcy, .hctx, .ctxn"), function (e) { var c = getComputedStyle(e); return c.visibility === "visible" && c.opacity === "1" && c.display !== "none"; }).map(function (e) { return e.textContent; }); })()');
+  assert.deepEqual(await seen(), ['pausing…'], 'the pointer is still on the row: the strip says it, in place of the number');
   assert.ok((await page.menu(A)).includes('recycle:off'));
   for (const [phase, text] of [['saving', 'saving…'], ['compacting', 'compacting…']]) {
     await page.host({ type: 'snapshot', data: snapOf({ phase }) });
     await recycleUntil(page, A, (l) => l.phase === text && !l.button, text);
+    assert.deepEqual(await seen(), [text]);
   }
   await page.host({ type: 'snapshot', data: snapOf() });
   await recycleUntil(page, A, (l) => l.button && l.phase === null, 'the row as before');
@@ -2220,7 +2267,7 @@ const grp = (id, name, order, extra) => Object.assign({ id, name, order, folded:
 const tags = (page) => page.eval('Array.prototype.map.call(document.querySelectorAll("#sections .row[data-session]"), function (r) { var t = r.querySelector(".wtag"); return r.getAttribute("data-session") + "=" + (t ? t.textContent : ""); })');
 const headOf = (gid) => '#sections .section-head[data-group-id="' + gid + '"]';
 
-test('page: groups come first in their order, above a rule; a head in normal case with the badge and the count; a grouped row leaves its window section and names its window when that is another one; an empty group says how to fill it; a group whose members are all hidden says 0 of N', opts, async () => {
+test('page: the groups of this window come first in their order, above a rule; a head in normal case with the badge and the count; a grouped row leaves its window section and names its window when that is another one; an empty group says how to fill it; a group whose members are all hidden says 0 of N, below the windows', opts, async () => {
   fake.calls.length = 0;
   fake.snapshot = snapshotOf([
     row(A, 'Here and grouped', 'idle', Object.assign({ groupId: G1, activityAt: ago(2) }, win(1, 'alpha'))),
@@ -2232,15 +2279,62 @@ test('page: groups come first in their order, above a rule; a head in normal cas
   const page = await openPage();
   const s = await page.until((x) => x.sections.length === 5, 'three groups and two windows');
   assert.deepEqual(s.sections.map((x) => [x.key, x.label, x.n, x.badge]), [
-    ['g' + G1, 'Release', '3', '1'], ['g' + G2, 'Empty', '0', null], ['g' + G3, 'Hidden', '0 of 3', null], ['w1', 'alpha', '1', null], ['w2', 'beta', '1', null],
+    ['g' + G1, 'Release', '3', '1'], ['g' + G2, 'Empty', '0', null], ['w1', 'alpha', '1', null], ['w2', 'beta', '1', null], ['g' + G3, 'Hidden', '0 of 3', null],
   ]);
   assert.deepEqual(s.sections[0].rows, [A, B, E], 'by their last message, whatever their window');
-  assert.deepEqual([s.sections[3].rows, s.sections[4].rows], [[C], [D]], 'a window lists only its rows in no group');
+  assert.deepEqual([s.sections[2].rows, s.sections[3].rows], [[C], [D]], 'a window lists only its rows in no group');
   assert.deepEqual((await tags(page)).filter((t) => [A, B, E].some((id) => t.startsWith(id))).sort(), [A + '=', B + '=beta', E + '=Elsewhere'].sort(), 'another window\'s row names its window');
   const look = await page.eval('(function () { var h = document.querySelector(' + JSON.stringify(headOf(G1) + ' .label') + '); var cs = getComputedStyle(h); var rule = document.querySelector("#sections .grule"); var next = rule && rule.nextElementSibling;'
     + ' return { size: cs.fontSize, weight: cs.fontWeight, upper: cs.textTransform, rule: Boolean(rule), after: next ? next.getAttribute("data-section") : null, empty: (document.querySelector(\'[data-section="g' + G2 + '"] .gempty\') || {}).textContent || null, hidden: document.querySelector(\'[data-section="g' + G3 + '"] .gempty\') !== null }; })()');
   assert.deepEqual(look, { size: '13px', weight: '600', upper: 'none', rule: true, after: 'w1', empty: 'No sessions yet: drag one here or use Move to group', hidden: false });
   await page.close();
+});
+
+test('page: a group with a session of this window stands above the windows, also when that one has ended and the switch hides it; the others stand below them, also one whose only session here is archived; an empty one is on top; a page of no window keeps all of them on top', opts, async () => {
+  fake.calls.length = 0;
+  fake.groups = groupsOk;
+  const G4 = '0d0d0d0d-4444-4444-8444-444444444444', G5 = '0e0e0e0e-5555-4555-8555-555555555555', G6 = '0f0f0f0f-6666-4666-8666-666666666666';
+  const snap = (extra) => snapshotOf([
+    row(A, 'There', 'waiting', Object.assign({ groupId: G1 }, win(2, 'beta'))),
+    row(B, 'Mixed, here', 'idle', Object.assign({ pid: 200, groupId: G2 }, win(1, 'alpha'))),
+    row(C, 'Mixed, there', 'idle', Object.assign({ pid: 300, groupId: G2 }, win(2, 'beta'))),
+    row(D, 'Here alone', 'idle', Object.assign({ pid: 400 }, win(1, 'alpha'))),
+    row(E, 'There too', 'idle', Object.assign({ pid: 500, groupId: G5 }, win(2, 'beta'))),
+    row(P, 'Put away here', 'idle', Object.assign({ pid: 600, groupId: G5, archived: true, archivedBy: 'board' }, win(1, 'alpha'))),
+  ], Object.assign({ thisWindowId: 1, order: { show: 'running' }, ended: [ended(F, 'Ended here', Object.assign({ groupId: G3 }, win(1, 'alpha')))],
+    groups: [grp(G1, 'There', 0, { members: 1 }), grp(G2, 'Mixed', 1, { members: 2 }), grp(G5, 'Archived here', 2, { members: 2 }), grp(G3, 'Ended', 3, { members: 1 }), grp(G4, 'Empty', 4), grp(G6, 'Closed windows', 5, { members: 2 })] }, extra));
+  fake.snapshot = snap();
+  const page = await openPage();
+  let s = await page.until((x) => x.sections.length === 7, 'six groups and this window');
+  assert.deepEqual(s.sections.map((x) => x.label), ['Mixed', 'Ended', 'Empty', 'alpha', 'There', 'Archived here', 'Closed windows'], 'both blocks in the order of the groups');
+  assert.deepEqual(await page.eval('Array.prototype.map.call(document.querySelectorAll("#sections > *"), function (e) { return e.classList.contains("grule") ? "rule" : e.classList.contains("home-drop") ? "drop" : (e.querySelector(".label") || {}).textContent; })'),
+    ['Mixed', 'Ended', 'Empty', 'rule', 'alpha', 'drop', 'rule', 'There', 'Archived here', 'Closed windows'], 'a rule on both sides of the windows, and the place to drop a row back into its window stays beside them');
+  // Move up and Move down stay in the block: the neighbour is the next group on screen, not the next one in the shared order
+  await page.pointer(headOf(G2) + ' .label', 'right');
+  s = await page.until((x) => x.menuOpen === 'g' + G2 && x.menuItems.length === 4, 'the menu of the first one on top');
+  assert.deepEqual(s.menuItems.slice(1, 3), ['gup:off', 'gdown']);
+  await page.pointer('#menu .mi[data-act="gdown"]', 'click', false);
+  s = await page.until((x) => x.sections[0].label === 'Ended', 'moved past the next one of its block');
+  assert.deepEqual(s.sections.map((x) => x.label), ['Ended', 'Mixed', 'Empty', 'alpha', 'There', 'Archived here', 'Closed windows']);
+  await page.until(() => groupsCalls().length === 1, 'the POST');
+  assert.deepEqual(groupsCalls()[0], { op: 'order', orders: { [G1]: 0, [G5]: 1, [G3]: 2, [G2]: 3, [G4]: 4, [G6]: 5 } });
+  await page.pointer(headOf(G1) + ' .label', 'right');
+  s = await page.until((x) => x.menuOpen === 'g' + G1 && x.menuItems.length === 4, 'the menu of the first one below');
+  assert.deepEqual(s.menuItems.slice(1, 3), ['gup:off', 'gdown']);
+  await page.press('Escape');
+  // the last session taken out: the group is empty at once, so it does not drop below the windows until the next poll
+  fake.snapshot = snap({ order: { show: 'auto' } });
+  await page.until((x) => x.rows.includes(F), 'the ended row');
+  await page.eval('sendGroups({ op: "move", sessionId: ' + JSON.stringify(F) + ', group: null }, function (o) { o.member(' + JSON.stringify(F) + ', null); }, null); true');
+  s = await page.until((x) => !x.sections.find((sec) => sec.label === 'Ended').rows.includes(F), 'out of the group');
+  assert.ok(s.sections.findIndex((x) => x.label === 'Ended') < s.sections.findIndex((x) => x.label === 'alpha'), 'still on top');
+  await page.close();
+  fake.snapshot = snap({ thisWindowId: null });
+  const none = await openPage();
+  s = await none.until((x) => x.sections.length === 7, 'the board without a window');
+  assert.deepEqual(s.sections.map((x) => x.label), ['There', 'Mixed', 'Archived here', 'Ended', 'Empty', 'Closed windows', 'alpha']);
+  assert.equal(await none.eval('document.querySelectorAll("#sections .grule").length'), 1);
+  await none.close();
 });
 
 test('page: + group opens a name field that keeps its text and caret through polls; Enter shows the group at once and posts create; Escape drops it; an empty Enter makes "New group"; a name over 60 characters is refused before anything is sent', opts, async () => {
@@ -2828,6 +2922,86 @@ function contrast(a, b) {
   return (x + 0.05) / (y + 0.05);
 }
 
+test('page: a session whose model has its own compact window is measured against that one', opts, async () => {
+  fake.snapshot = snapshotOf([
+    row(A, 'Own window', 'idle', { contextTokens: 340000, contextLimits: { compact: 1000000, save: 920000 } }),
+    row(B, 'Own window, no number', 'idle', { pid: 200, contextTokens: 340000, contextLimits: { compact: null, save: null } }),
+    row(C, 'The board\'s', 'idle', { pid: 300, contextTokens: 95000, contextLimits: null }),
+  ]);
+  const page = await openPage();
+  await page.until((x) => x.rows.length === 3, 'the rows');
+  assert.deepEqual(await page.eval('[' + [A, B, C].map((id) => 'document.querySelector(' + JSON.stringify(rowSel(id) + ' .hctx') + ')').join(', ') + '].map(function (e) { return [e.textContent, e.className]; })'),
+    [['34%', 'hctx '], ['340k', 'hctx '], ['95%', 'hctx warn']]);
+  await page.close();
+});
+
+test('page (webview): in a light theme the context number of a hovered row reaches 4.5:1 past the save line and at the compact line', opts, async () => {
+  const snap = snapshotOf([row(A, 'Past the save line', 'idle', { contextTokens: 95000 }), row(B, 'At the compact line', 'idle', { pid: 200, contextTokens: 100000 })]);
+  const page = await openWebviewPage(snap);
+  await page.until((x) => x.rows.length === 2, 'the rows');
+  await page.eval('document.documentElement.style.setProperty("--vscode-sideBar-background", "#f8f8f8"); document.documentElement.style.setProperty("--vscode-list-hoverBackground", "#e8e8e8"); document.body.classList.add("vscode-light"); true');
+  for (const [id, sel, want] of [[A, '.hctx.warn', 'rgb(125, 78, 0)'], [B, '.hctx.crit', 'rgb(185, 28, 40)']]) {
+    await page.pointer(rowSel(id) + ' .title', 'move');
+    const seen = await page.eval('(function () { var r = document.querySelector(' + JSON.stringify(rowSel(id)) + '), h = r.querySelector(' + JSON.stringify(sel) + '); return { colour: getComputedStyle(h).color, shown: getComputedStyle(h).opacity === "1", under: getComputedStyle(r).backgroundColor }; })()');
+    assert.deepEqual(seen, { colour: want, shown: true, under: 'rgb(232, 232, 232)' }, sel);
+    assert.ok(contrast(seen.colour, seen.under) >= 4.5, sel + ' reaches ' + contrast(seen.colour, seen.under).toFixed(2) + ':1');
+  }
+  await page.pointer('#counts', 'move');
+  assert.equal(await page.eval('getComputedStyle(document.querySelector(' + JSON.stringify(rowSel(A) + ' .ctxn.warn') + ')).color'), 'rgb(125, 78, 0)', 'the number that stays on the row');
+  await page.close();
+});
+
+test('page (webview): in a light theme the amber and red fill of a usage bar stands out from its track, at least 3:1', opts, async () => {
+  const snap = snapshotOf([row(A, 'Any', 'idle')]);
+  snap.usage.windows = { five_hour: { label: '5h', usedPct: 85, resetsAt: null, expired: false }, seven_day: { label: '7d', usedPct: 95, resetsAt: null, expired: false } };
+  const page = await openWebviewPage(snap);
+  await page.until((x) => x.rows.length === 1, 'the row');
+  await page.eval('document.body.classList.add("vscode-light"); true');
+  for (const lvl of ['warn', 'crit']) {
+    const [fill, track] = await page.eval('(function () { var i = document.querySelector(".usage .bar > i.' + lvl + '"); return [getComputedStyle(i).backgroundColor, getComputedStyle(i.parentNode).backgroundColor]; })()');
+    assert.ok(contrast(fill, track) >= 3, lvl + ' reaches ' + contrast(fill, track).toFixed(2) + ':1');
+  }
+  await page.close();
+});
+
+test('page: a row of another window moved into an empty group takes the group below the windows at once; Details of an ended row give its context; over the limit it reads 100%', opts, async () => {
+  fake.calls.length = 0;
+  fake.groups = groupsOk;
+  fake.snapshot = snapshotOf([
+    row(A, 'Here', 'idle', Object.assign({ contextTokens: 140000 }, win(1, 'alpha'))),
+    row(B, 'There', 'idle', Object.assign({ pid: 200 }, win(2, 'beta'))),
+  ], Object.assign({ thisWindowId: 1, groups: [grp(G1, 'Empty', 0)], ended: [ended(F, 'Ended', Object.assign({ contextTokens: 62000 }, win(1, 'alpha')))] }, auto));
+  const page = await openPage();
+  let s = await page.until((x) => x.sections.length === 3, 'the group and two windows');
+  assert.equal(s.sections[0].label, 'Empty');
+  assert.equal(await page.eval('document.querySelector(' + JSON.stringify(rowSel(A) + ' .hctx') + ').textContent'), '100%');
+  await page.act(F, 'details');
+  s = await page.until((x) => x.details.length === 1, 'the details');
+  assert.ok(s.details[0].includes('context62.0k of 100k (62%)'), s.details[0]);
+  await page.eval('sendGroups({ op: "move", sessionId: ' + JSON.stringify(B) + ', group: ' + JSON.stringify(G1) + ' }, function (o) { o.member(' + JSON.stringify(B) + ', ' + JSON.stringify(G1) + '); }, null); true');
+  s = await page.until((x) => x.sections.some((sec) => sec.label === 'Empty' && sec.rows.includes(B)), 'B in the group');
+  assert.equal(s.sections[s.sections.length - 1].label, 'Empty', 'below the windows before the next poll');
+  await page.close();
+});
+
+test('page: every session is in a group: a rule stands only between two blocks that are there', opts, async () => {
+  const blocks = '(function () { return Array.prototype.map.call(document.querySelectorAll("#sections > *"), function (e) { return e.classList.contains("grule") ? "rule" : e.classList.contains("home-drop") ? null : (e.querySelector(".label") || {}).textContent; }).filter(Boolean); })()';
+  const here = row(A, 'Here', 'idle', Object.assign({ groupId: G1 }, win(1, 'here')));
+  const there = row(B, 'There', 'idle', Object.assign({ pid: 200, groupId: G2 }, win(2, 'there')));
+  const release = grp(G1, 'Release', 0, { members: 1 }), later = grp(G2, 'Later', 1, { members: 1 });
+  for (const [rows, groups, want] of [
+    [[here, there], [release, later], ['Release', 'rule', 'Later']],
+    [[there], [later], ['Later']],
+    [[here], [release], ['Release']],
+  ]) {
+    fake.snapshot = snapshotOf(rows, { thisWindowId: 1, groups });
+    const page = await openPage();
+    await page.until((x) => x.rows.length === rows.length, 'the rows');
+    assert.deepEqual(await page.eval(blocks), want);
+    await page.close();
+  }
+});
+
 test('page (webview): in a light theme the lights take the darker shades, each at least 3:1 against the side bar', opts, async () => {
   const snap = snapshotOf([
     row(A, 'Waits', 'waiting'), row(B, 'Works', 'busy', { pid: 200 }), row(C, 'Answered', 'idle', { pid: 300, unseen: true, unseenAt: Date.now() }), row(D, 'Rests', 'idle', { pid: 400 }),
@@ -2847,7 +3021,7 @@ test('page (webview): in a light theme the lights take the darker shades, each a
 
 test('page: at 300 and 400 px a grouped, locked, muted row of another window keeps a title of 100 px or more and nothing overflows, in the side bar and in a narrow browser window; the context number goes below a 340 px row; hovered, its Mute and Archive start right of the light', opts, async () => {
   const snap = snapshotOf([
-    row(A, 'A rather long title for a session that works on the parser and its tests', 'idle', Object.assign({ name: 'session-dashboard-with-a-long-name-3f', groupId: G1, lockSlot: 0, lockGroup: G1, muted: true, contextTokens: 95000, pct: 95 }, win(2, 'a-window-with-a-long-name'))),
+    row(A, 'A rather long title for a session that works on the parser and its tests', 'idle', Object.assign({ name: 'session-dashboard-with-a-long-name-3f', groupId: G1, lockSlot: 0, lockGroup: G1, muted: true, contextTokens: 95000 }, win(2, 'a-window-with-a-long-name'))),
     row(B, 'Short', 'idle', Object.assign({ pid: 200 }, win(1, 'here'))),
   ], { thisWindowId: 1, groups: [grp(G1, 'Release', 0, { members: 1 })] });
   for (const webview of [true, false]) {
@@ -2904,7 +3078,7 @@ test('page: the board at 300 px matches its picture (two groups, every light and
     row(A, 'Permission for the release script', 'waiting', Object.assign({ groupId: G1, statusUpdatedAt: at - 4 * 60000, activityAt: at - 4 * 60000 }, win(2, 'cuvis-next'))),
     row(B, 'Builds the installer', 'busy', Object.assign({ pid: 200, name: 'cuvis-ai-8f', groupId: G1, workingSince: at - 100000, activityAt: at - 100000, lockSlot: 1, lockGroup: G1 }, win(1, 'cuvis-ai'))),
     row(C, 'Archive the old runs', 'idle', Object.assign({ pid: 300, name: 'cuvis-ai-dd', activityAt: at - 3 * 60000 }, win(1, 'cuvis-ai'))),
-    row(D, 'Lentils notebook answered', 'idle', Object.assign({ pid: 400, unseen: true, unseenAt: at - 2 * 60000, activityAt: at - 2 * 60000, contextTokens: 95000, pct: 95 }, win(1, 'cuvis-ai'))),
+    row(D, 'Lentils notebook answered', 'idle', Object.assign({ pid: 400, unseen: true, unseenAt: at - 2 * 60000, activityAt: at - 2 * 60000, contextTokens: 95000 }, win(1, 'cuvis-ai'))),
     row(E, 'Muted watcher', 'idle', Object.assign({ pid: 500, muted: true, activityAt: at - 30 * 60000 }, win(1, 'cuvis-ai'))),
   ];
   snap.ended = [

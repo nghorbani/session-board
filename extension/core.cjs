@@ -68,23 +68,170 @@ function strippedEnv() {
   return env;
 }
 
-/** execFile as a promise that never throws: { code, stdout, stderr, timedOut, killed }. */
+/**
+ * execFile as a promise that never throws: { code, signal, stdout, stderr, timedOut, killed, notStarted }.
+ * `notStarted`: there was no process at all (no such file, no right to run it, not a program).
+ */
 function run(cmd, args, opts) {
   return new Promise((resolve) => {
-    const child = execFile(cmd, args, Object.assign({
-      env: strippedEnv(), windowsHide: true, maxBuffer: 16 * 1024 * 1024, encoding: 'utf8',
-    }, opts || {}), (err, stdout, stderr) => {
-      resolve({
-        code: err ? (typeof err.code === 'number' ? err.code : -1) : 0,
-        stdout: String(stdout || ''),
-        stderr: String(stderr || '') + (err && typeof err.code !== 'number' ? ' ' + String(err.message || err) : ''),
-        timedOut: Boolean(err && err.killed && err.signal === 'SIGTERM' && opts && opts.timeout),
-        killed: Boolean(err && err.killed),
-        child,
-      });
+    const done = (err, stdout, stderr) => resolve({
+      code: err ? (typeof err.code === 'number' ? err.code : -1) : 0,
+      signal: (err && err.signal) || null,
+      stdout: String(stdout || ''),
+      stderr: String(stderr || '') + (err && typeof err.code !== 'number' ? ' ' + String(err.message || err) : ''),
+      timedOut: Boolean(err && err.killed && err.signal === 'SIGTERM' && opts && opts.timeout),
+      killed: Boolean(err && err.killed),
+      notStarted: Boolean(err && /^spawn/.test(err.syscall || '')),
     });
+    let child;
+    try {
+      child = execFile(cmd, args, Object.assign({
+        env: strippedEnv(), windowsHide: true, maxBuffer: 16 * 1024 * 1024, encoding: 'utf8',
+      }, opts || {}), done);
+    } catch (e) { done(e); return; }              // Node throws for a file that is no program, instead of calling back
     if (opts && opts.onChild) opts.onChild(child);
   });
+}
+
+// ---------------------------------------------------------------------------------------
+// Which Claude Code answers
+// ---------------------------------------------------------------------------------------
+//
+// The Claude Code extension ships its own binary and updates itself; the `claude` on PATH can
+// be months older or missing. The host names the extension's binary, and PATH is what is left
+// without it (the browser page, an extension that ships none). When the one that is asked is too
+// old, does not start or crashes, the other one gets the question. Being too old lasts until the
+// next update, so the other one is then asked first from there on; a crash can be over at the
+// next question.
+
+const TOO_OLD_RE = /unknown option '--|Unsupported control request subtype/i;
+
+let claudeResolver = null;   // () => path of the extension's binary, or null
+let claudeRefused = null;    // the extension's binary that was too old while `claude` on PATH was not
+
+function setClaudeCommand(resolver) { claudeResolver = resolver || null; claudeRefused = null; }
+
+/** The extension's binary, or null. Asked on every call: the extension can come, or its folder go, while the board runs. */
+function bundledClaude() {
+  const file = claudeResolver ? claudeResolver() : null;
+  return file && fs.existsSync(file) ? file : null;
+}
+
+/** The binary to ask first. */
+function claudeCommand() {
+  const file = bundledClaude();
+  return file && file !== claudeRefused ? file : 'claude';
+}
+
+/** The folder of the installed Claude Code extension by VS Code's own list, or null. */
+function installedClaudeFolder() {
+  try {
+    const e = JSON.parse(fs.readFileSync(VSCODE_EXTENSIONS_JSON, 'utf8')).find((x) => x && x.identifier && String(x.identifier.id).toLowerCase() === 'anthropic.claude-code');
+    return e && e.relativeLocation ? path.join(path.dirname(VSCODE_EXTENSIONS_JSON), String(e.relativeLocation)) : null;
+  } catch (_) { return null; }                    // no list, or not one we can read
+}
+
+/**
+ * Whether Windows finds the command on PATH. A child process looks, with a time limit: one dead
+ * network drive on PATH holds a file lookup for many seconds, and the extension host is shared.
+ */
+async function onPath(command) {
+  const r = await run(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'where.exe'), [command], { timeout: 5000 });
+  return r.code !== 1;                            // 1 is "not found"; no answer in time leaves it open
+}
+
+/**
+ * One run of one binary: run()'s result and the `command`. A program is started by its path,
+ * without a shell, as cmd.exe would expand a %NAME% in it. `claude` from PATH can be a .cmd,
+ * which needs the shell, and shell mode passes everything unquoted. The shell starts even when
+ * there is no `claude`, so after a failure PATH is looked at. Past the time limit its process
+ * tree is ended, and the answer does not wait for that to work.
+ */
+async function launchClaude(command, args, opts) {
+  const direct = !IS_WINDOWS || /\.exe$/i.test(command);
+  const word = (s) => (direct || /^[\w./:=-]+$/.test(s) ? s : '"' + s + '"');
+  let timer = null;
+  let timedOut = false;
+  let giveUp;
+  const late = new Promise((resolve) => { giveUp = resolve; });
+  const answer = run(word(command), args.map(word), {
+    cwd: opts.cwd, shell: !direct,
+    onChild: (child) => {
+      if (child.stdin) {                          // none when the system has no file handles left
+        child.stdin.on('error', () => { /* it ended without reading */ });
+        child.stdin.end(opts.input || '');
+      }
+      timer = setTimeout(() => {                  // the tree: with a shell the child is cmd.exe
+        timedOut = true;
+        killTree(child.pid).then(() => giveUp({ code: -1, stdout: '', stderr: '', killed: true, notStarted: false }));
+      }, opts.timeoutMs);
+    },
+  });
+  const r = await Promise.race([answer, late]);
+  clearTimeout(timer);
+  if (!direct && !timedOut && r.code !== 0 && !path.isAbsolute(command)) r.notStarted = !(await onPath(command));
+  return Object.assign(r, { timedOut, command });
+}
+
+/**
+ * Whether the binary itself failed. Claude Code ends with 1 on an error of its own. -1: no process, or ended by
+ * a signal; 3: Bun's crash report; 134: abort(); 2 or 127: sh with a file that is no program.
+ */
+function broke(r) { return r.code !== 0 && r.code !== 1; }
+
+/** Whether a run says anything about the question: not when the binary did not start, crashed or does not know the request. */
+function canAnswer(r, requestId) {
+  if (r.timedOut) return true;
+  if (broke(r)) return false;
+  const reply = requestId ? findControlResponse(r.stdout, requestId) : null;   // only the reply: a session's title may quote the same words
+  return !TOO_OLD_RE.test(reply ? String(reply.error || '') : r.code !== 0 ? r.stderr : '');
+}
+
+/** Whether a run answered the question. */
+function answered(r, opts) {
+  if (r.timedOut || broke(r)) return false;
+  const reply = opts.requestId ? findControlResponse(r.stdout, opts.requestId) : null;
+  if (opts.requestId) return Boolean(reply && reply.subtype === 'success');
+  return opts.reads ? opts.reads(r.stdout) : r.code === 0;   // signed out, `auth status` prints its answer and ends with 1
+}
+
+/**
+ * Ask Claude Code. `opts`: timeoutMs, input (its stdin), requestId (of a control request in it), reads
+ * (whether an output is what was asked for: any program can be called `claude`), cwd, command (tests
+ * name one, and nothing else is tried).
+ */
+async function askClaude(args, opts) {
+  if (opts.command) return launchClaude(opts.command, args, opts);
+  const first = claudeCommand();
+  const r = await launchClaude(first, args, opts);
+  // `claude` on PATH only stands in for the extension's binary, so an error of its own gives the question back as
+  // well; cmd.exe tells no more than that about a file that is no program
+  if (first === 'claude' ? r.timedOut || answered(r, opts) : canAnswer(r, opts.requestId)) return r;
+  const other = first === 'claude' ? bundledClaude() : 'claude';
+  if (!other) return r;
+  const second = await launchClaude(other, args, opts);
+  // one that fails as well changes nothing, or two that each know a part would take turns; only a `claude` that is gone hands back
+  if (!answered(second, opts) && !(first === 'claude' && r.notStarted)) return r;
+  claudeRefused = other === 'claude' && !broke(r) ? first : null;
+  return second;
+}
+
+function lateText(timeoutMs) { return 'claude did not answer within ' + Math.round(timeoutMs / 1000) + ' s'; }
+
+/** What a failed run means for the user: too old, missing, crashed, or the CLI's own `line`. The remedy fits the binary that ran. */
+function claudeFailure(line, r) {
+  const own = path.isAbsolute(r.command);
+  const update = own ? 'update the Claude Code extension'
+    : claudeResolver ? 'install or update the Claude Code extension, or run `claude update`' : 'run `claude update`';
+  if (/Unsupported control request subtype/i.test(line)) return 'this Claude Code does not report usage to Session Board: ' + update + '; if it is up to date, update Session Board';
+  if (TOO_OLD_RE.test(line)) return 'Claude Code is too old for Session Board: ' + update;
+  if (!own && r.notStarted && (IS_WINDOWS || /ENOENT/.test(r.stderr))) {   // Windows says it in the system language
+    return 'Claude Code was not found: ' + (claudeResolver ? 'install the Claude Code extension, or ' : '') + 'put the `claude` command on your PATH';
+  }
+  if (r.signal || r.code === 134 || r.code >= 0xC0000000 || /Bun has crashed/.test(r.stderr)) {
+    return 'Claude Code crashed (' + (r.signal || 'exit code ' + (r.code >= 0xC0000000 ? '0x' + r.code.toString(16).toUpperCase() : r.code)) + '): ' + update;
+  }
+  return line;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -117,12 +264,13 @@ function readTail(file, bytes) {
 
 /**
  * Live context size: input + cache_creation + cache_read tokens of the last assistant
- * message in the transcript, read from the file tail only. null when unknown.
+ * message in the transcript, and its model, read from the file tail only. Both null when unknown.
  * Lifted from ~/.claude/hooks/context-guard/context-guard.cjs; zero-usage trailers skipped.
  */
-function contextTokens(transcriptPath) {
+function contextOf(transcriptPath) {
+  const none = { tokens: null, model: null };
   const text = readTail(transcriptPath, TAIL_BYTES);
-  if (text == null) return null;
+  if (text == null) return none;
   const lines = text.split('\n');
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i];
@@ -135,9 +283,15 @@ function contextTokens(transcriptPath) {
     const total = num(usage.input_tokens)
       + num(usage.cache_creation_input_tokens)
       + num(usage.cache_read_input_tokens);
-    if (total > 0) return total;
+    if (total > 0) return { tokens: total, model: modelName(obj.message.model) };
   }
-  return null;
+  return none;
+}
+
+/** A model's plain name: `us.anthropic.claude-opus-5-5-20260101-v1:0` and `claude-opus-5-5[1m]` are both claude-opus-5-5. */
+function modelName(name) {
+  const m = /claude-[a-z0-9-]+/.exec(String(name || '').toLowerCase());
+  return m ? m[0].replace(/-v\d+$/, '').replace(/-\d{8}$/, '') : null;
 }
 
 /**
@@ -261,7 +415,7 @@ function readSidecarTitle(file, sessionId) {
  * sidecar: the order Claude Code's own session list uses.
  */
 function transcriptFacts(sessionId, file) {
-  const empty = { tokens: null, title: null, customTitle: null, lastPrompt: null, lastMessageAt: null, mtime: null };
+  const empty = { tokens: null, model: null, title: null, customTitle: null, lastPrompt: null, lastMessageAt: null, mtime: null };
   if (!file) return empty;
   let stat;
   try { stat = fs.statSync(file); } catch (_) { return empty; }
@@ -270,29 +424,33 @@ function transcriptFacts(sessionId, file) {
   const key = stat.size + ':' + stat.mtimeMs + ':' + sideAt;
   const hit = factsCache.get(sessionId);
   if (hit && hit.key === key) return hit;
-  const tokens = contextTokens(file);
+  const { tokens, model } = contextOf(file);
   const { title, customTitle: inTail, lastPrompt, lastMessageAt: messageAt } = titleFromTranscript(file);
   const customTitle = inTail || (sideAt ? readSidecarTitle(file, sessionId) : null);
-  const facts = { key, tokens, title, customTitle, lastPrompt, lastMessageAt: messageAt, mtime: stat.mtimeMs };
+  const facts = { key, tokens, model, title, customTitle, lastPrompt, lastMessageAt: messageAt, mtime: stat.mtimeMs };
   factsCache.set(sessionId, facts);
   return facts;
 }
 
 /**
- * Context marks. The compaction window comes from the user's settings.json; without it
- * there is no percentage, only a token count. The save mark comes from the context-guard
- * hook's env var or defaults to 92% of the compaction window.
+ * Context marks. The compaction window comes from the user's settings.json: `limits` from the
+ * top level, `models` from modelSettings, where /autocompact saves it and where it replaces the
+ * other one for its model. Without a number (or with "auto") there is no percentage, only a token
+ * count. The save mark comes from the context-guard hook's env var or defaults to 92% of the
+ * compaction window.
  */
 function thresholds() {
-  let compact = null;
-  try {
-    const settings = JSON.parse(fs.readFileSync(path.join(CLAUDE_DIR, 'settings.json'), 'utf8'));
-    const v = Number(settings.autoCompactWindow);
-    if (Number.isFinite(v) && v > 0) compact = v;
-  } catch (_) { /* no settings */ }
-  const fromEnv = Number(process.env.CONTEXT_GUARD_THRESHOLD_TOKENS);
-  const save = Number.isFinite(fromEnv) && fromEnv > 0 ? fromEnv : (compact ? Math.round(compact * 0.92) : null);
-  return { compact, save };
+  let settings = null;
+  try { settings = JSON.parse(fs.readFileSync(path.join(CLAUDE_DIR, 'settings.json'), 'utf8').replace(/^\uFEFF/, '')); } catch (_) { /* no settings */ }
+  const size = (v) => (Number(v) > 0 && Number.isFinite(Number(v)) ? Number(v) : null);
+  const fromEnv = size(process.env.CONTEXT_GUARD_THRESHOLD_TOKENS);
+  const marks = (v) => { const compact = size(v); return { compact, save: fromEnv || (compact ? Math.round(compact * 0.92) : null) }; };
+  const models = Object.create(null);
+  for (const [name, m] of Object.entries((settings && settings.modelSettings) || {})) {
+    const model = modelName(name);
+    if (m && m.autoCompactWindow != null && model && (name === model || !(model in models))) models[model] = marks(m.autoCompactWindow);   // the plain name wins over a longer spelling
+  }
+  return { limits: marks(settings && settings.autoCompactWindow), models };
 }
 
 /** One session-registry record (`~/.claude/sessions/<pid>.json`) or null. */
@@ -775,6 +933,7 @@ function listedSessions(liveIds, claudeIds, boardIds, opts) {
       }
     }
   }
+  const { models } = thresholds();
   const ended = [];
   const archived = [];
   for (const [id, { f, w, stowed }] of best) {
@@ -794,6 +953,7 @@ function listedSessions(liveIds, claudeIds, boardIds, opts) {
       title: facts.customTitle || facts.title || null, renamedTitle: facts.customTitle || null, generatedTitle: facts.title || null,
       lastPrompt: facts.lastPrompt, cwd: head.cwd || '', transcriptPath: f.path, path: f.path,
       folder: path.basename(path.dirname(f.path)), activityAt: facts.lastMessageAt || f.mtime || null, workingSince: null, lockSlot: null,
+      contextTokens: facts.tokens, contextLimits: models[facts.model] || null,
       hasTranscript: true,
       archived: isArchived, archivedBy: onBoard && inClaude ? 'both' : onBoard ? 'board' : inClaude ? 'claude-code' : null,
     };
@@ -1907,23 +2067,12 @@ async function suggestTitle(sessionId, opts) {
   ensureDataDir();
   ensureFile(PROBE_SETTINGS_FILE, PROBE_SETTINGS);
   ensureFile(PROBE_MCP_FILE, PROBE_MCP);
-  const q = (p) => (IS_WINDOWS ? '"' + p + '"' : p);   // shell mode passes arguments unquoted
-  const args = ['-p', '--model', opts.model || TITLE_MODEL, '--output-format', 'text', '--no-session-persistence',
-    '--tools', IS_WINDOWS ? '""' : '', '--settings', q(PROBE_SETTINGS_FILE), '--disable-slash-commands',
-    '--strict-mcp-config', '--mcp-config', q(PROBE_MCP_FILE)];
   const timeoutMs = opts.timeoutMs || TITLE_TIMEOUT_MS;
-  let timer = null;
-  let timedOut = false;
-  const r = await run(opts.command || 'claude', args, {
-    cwd: DATA_DIR, shell: IS_WINDOWS, maxBuffer: 4 * 1024 * 1024,
-    onChild: (child) => {
-      try { child.stdin.end(TITLE_INSTRUCTION + excerpt + '\n'); } catch (_) { /* child gone */ }
-      timer = setTimeout(() => { timedOut = true; killTree(child.pid); }, timeoutMs);
-    },
-  });
-  clearTimeout(timer);
-  if (timedOut) return { ok: false, code: 'timeout', message: 'claude did not answer within ' + Math.round(timeoutMs / 1000) + ' s' };
-  if (r.code !== 0) return { ok: false, code: 'failed', message: firstLine(r.stderr) || firstLine(r.stdout) || ('claude exited with ' + r.code) };
+  const r = await askClaude(['-p', '--model', opts.model || TITLE_MODEL, '--output-format', 'text', '--no-session-persistence',
+    '--tools', '', '--settings', PROBE_SETTINGS_FILE, '--disable-slash-commands', '--strict-mcp-config', '--mcp-config', PROBE_MCP_FILE],
+  { cwd: DATA_DIR, timeoutMs, input: TITLE_INSTRUCTION + excerpt + '\n', command: opts.command });
+  if (r.timedOut) return { ok: false, code: 'timeout', message: lateText(timeoutMs) };
+  if (r.code !== 0) return { ok: false, code: 'failed', message: claudeFailure(firstLine(r.stderr) || firstLine(r.stdout) || ('claude exited with ' + r.code), r) };
   const title = cleanTitle(r.stdout);
   if (!title) return { ok: false, code: 'empty', message: 'the model returned no title' };
   return { ok: true, title };
@@ -2098,6 +2247,7 @@ function readUsageFile() {
 let usageMemory = null;    // this process's last record; newer than the file after a cache failure
 let usageInFlight = null;
 let usageLastDone = 0;
+let usageAsked = null;     // the binary this process asked first for its last usage reply
 
 function lastUsageRecord() {
   const file = readUsageFile();
@@ -2111,26 +2261,15 @@ async function probeUsage(opts) {
   ensureFile(PROBE_MCP_FILE, PROBE_MCP);
   const requestId = 'sb-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
   const request = JSON.stringify({ type: 'control_request', request_id: requestId, request: { subtype: 'get_usage', skip_behaviors: true } });
-  const q = (p) => (IS_WINDOWS ? '"' + p + '"' : p);   // shell mode passes arguments unquoted
-  const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
-    '--no-session-persistence', '--settings', q(PROBE_SETTINGS_FILE), '--disable-slash-commands',
-    '--strict-mcp-config', '--mcp-config', q(PROBE_MCP_FILE)];
   const timeoutMs = opts.timeoutMs || USAGE_TIMEOUT_MS;
-  let timer = null;
-  let timedOut = false;
-  const r = await run(opts.command || 'claude', args, {
-    cwd: DATA_DIR, shell: IS_WINDOWS, maxBuffer: 4 * 1024 * 1024,
-    onChild: (child) => {
-      try { child.stdin.end(request + '\n'); } catch (_) { /* child gone */ }
-      timer = setTimeout(() => { timedOut = true; killTree(child.pid); }, timeoutMs);
-    },
-  });
-  clearTimeout(timer);
-  if (timedOut) return { error: 'claude did not answer within ' + Math.round(timeoutMs / 1000) + ' s' };
+  const r = await askClaude(['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--no-session-persistence',
+    '--settings', PROBE_SETTINGS_FILE, '--disable-slash-commands', '--strict-mcp-config', '--mcp-config', PROBE_MCP_FILE],
+  { cwd: DATA_DIR, timeoutMs, input: request + '\n', requestId, command: opts.command });
+  if (r.timedOut) return { error: lateText(timeoutMs) };
   const reply = findControlResponse(r.stdout, requestId);
   if (reply && reply.subtype === 'success') return parseUsageResponse(reply.response);
-  if (reply) return { error: String(reply.error || 'get_usage rejected') };
-  if (r.code !== 0) return { error: firstLine(r.stderr) || ('claude exited with ' + r.code) };
+  if (reply) return { error: claudeFailure(String(reply.error || 'get_usage rejected'), r) };
+  if (r.code !== 0) return { error: claudeFailure(firstLine(r.stderr) || ('claude exited with ' + r.code), r) };
   return { error: 'no usage reply from claude' };
 }
 
@@ -2163,19 +2302,11 @@ function parseAuthStatus(stdout) {
 async function probeAccount(opts) {
   ensureDataDir();
   const timeoutMs = opts.accountTimeoutMs || ACCOUNT_TIMEOUT_MS;
-  let timer = null;
-  let timedOut = false;
-  const r = await run(opts.command || 'claude', ['auth', 'status', '--json'], {
-    cwd: DATA_DIR, shell: IS_WINDOWS, maxBuffer: 1024 * 1024,
-    onChild: (child) => {
-      try { child.stdin.end(); } catch (_) { /* child gone */ }
-      timer = setTimeout(() => { timedOut = true; killTree(child.pid); }, timeoutMs);
-    },
-  });
-  clearTimeout(timer);
-  if (timedOut) return { error: 'claude did not answer within ' + Math.round(timeoutMs / 1000) + ' s' };
-  if (r.code !== 0) return { error: firstLine(r.stderr) || firstLine(r.stdout) || ('claude exited with ' + r.code) };
-  return parseAuthStatus(r.stdout);
+  const r = await askClaude(['auth', 'status', '--json'], { cwd: DATA_DIR, timeoutMs, command: opts.command, reads: (s) => !parseAuthStatus(s).error });
+  if (r.timedOut) return { error: lateText(timeoutMs) };
+  const account = parseAuthStatus(r.stdout);        // signed out, it prints its answer and ends with 1
+  if (account.error && r.code !== 0) return { error: claudeFailure(firstLine(r.stderr) || firstLine(r.stdout) || ('claude exited with ' + r.code), r) };
+  return account;
 }
 
 /**
@@ -2196,6 +2327,7 @@ function fetchUsage(opts) {
   }
   usageInFlight = (async () => {
     const at = Date.now();
+    const first = claudeCommand();
     const asError = (e) => ({ error: String((e && e.message) || e) });
     const [result, account] = await Promise.all([probeUsage(opts).catch(asError), probeAccount(opts).catch(asError)]);
     const prev = lastUsageRecord();
@@ -2207,6 +2339,7 @@ function fetchUsage(opts) {
     }
     rec.account = account.error ? ((prev && prev.account) || null) : account;
     rec.accountError = account.error || null;
+    usageAsked = first;
     try {
       ensureDataDir();
       const tmp = USAGE_FILE + '.tmp.' + process.pid;
@@ -2266,9 +2399,14 @@ function usageState() {
   return out;
 }
 
-/** Probe when nothing is cached or the newest record is older than `maxAgeMs`; else null. */
+/**
+ * Probe when nothing is cached or the newest record is older than `maxAgeMs`; else null. A stored
+ * error counts as fresh only once this process has asked the binary it would ask now: the cause may
+ * be gone since the last start, or with another Claude Code.
+ */
 function refreshUsageIfStale(maxAgeMs) {
   const rec = lastUsageRecord();
+  if (rec && rec.error && usageAsked !== claudeCommand()) return fetchUsage();
   const last = rec ? Math.max(Number(rec.at) || 0, Number(rec.errorAt) || 0) : 0;
   if (last && Date.now() - last < (maxAgeMs || 300000)) return null;
   return fetchUsage();
@@ -2561,21 +2699,16 @@ function validRow(r) {
     && typeof r.status === 'string';
 }
 
-function fetchAgents() {
-  return new Promise((resolve, reject) => {
-    execFile('claude', ['agents', '--json'], {
-      env: strippedEnv(), timeout: AGENTS_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024,
-      windowsHide: true, shell: IS_WINDOWS,       // resolve claude.cmd/.exe off PATH
-    }, (err, stdout) => {
-      if (err) return reject(new Error('claude agents --json failed: ' + String(err.message || err).split('\n')[0]));
-      let parsed;
-      try { parsed = JSON.parse(stdout); } catch (e) { return reject(new Error('claude agents --json returned no JSON')); }
-      if (!Array.isArray(parsed) || !parsed.every(validRow)) {
-        return reject(new Error("Claude Code's session output changed; update Session Board"));
-      }
-      resolve(parsed);
-    });
-  });
+function isJson(s) { try { JSON.parse(s); return true; } catch (_) { return false; } }
+
+async function fetchAgents(timeoutMs) {
+  const r = await askClaude(['agents', '--json'], { timeoutMs, reads: isJson });
+  if (r.timedOut) throw new Error('claude agents --json failed: ' + lateText(timeoutMs));
+  if (r.code !== 0) throw new Error(claudeFailure('claude agents --json failed: ' + (firstLine(r.stderr) || 'claude exited with ' + r.code), r));
+  let parsed;
+  try { parsed = JSON.parse(r.stdout); } catch (e) { throw new Error('claude agents --json returned no JSON'); }
+  if (!Array.isArray(parsed) || !parsed.every(validRow)) throw new Error("Claude Code's session output changed; update Session Board");
+  return parsed;
 }
 
 function pidAlive(pid) {
@@ -2590,12 +2723,12 @@ function lastSnapshotRows() { return (lastSnapshot && lastSnapshot.sessions) || 
 
 async function snapshot(opts) {
   const includeProgrammatic = Boolean(opts && opts.includeProgrammatic);   // the host reads Claude Code's setting
-  const limits = thresholds();
+  const { limits, models } = thresholds();
   let rows;
   let stale = false;
   let error = null;
   try {
-    rows = await fetchAgents();
+    rows = await fetchAgents((opts && opts.agentsTimeoutMs) || AGENTS_TIMEOUT_MS);
   } catch (e) {
     if (!lastGood) {
       return { at: Date.now(), stale: true, error: String(e.message || e), limits, platform: process.platform, sessions: [], groups: [], usage: safeUsage() };
@@ -2684,7 +2817,7 @@ async function snapshot(opts) {
       activityAt: facts.lastMessageAt || facts.mtime || changedAt || Number(r.startedAt) || null,   // the last message, as Claude Code orders its list
       workingSince: r.status === 'busy' ? changedAt : null,   // the moment it turned busy; working rows sit on top
       contextTokens: tokens,
-      pct: tokens == null || !limits.compact ? null : Math.min(100, Math.round((tokens / limits.compact) * 100)),
+      contextLimits: models[facts.model] || null,   // the marks of its model, where they differ from the board's `limits`
       hasTranscript: Boolean(file),
       needsAttention: r.status === 'waiting',
       ...archiveSource(r.sessionId, archived, claude.ids),
@@ -2826,12 +2959,12 @@ const JOB_ID_RE = /^[A-Za-z0-9-]{1,64}$/;   // the shell path concatenates argum
 /** `claude stop <job>` for a background job, then wait for its process to go. */
 async function stopBackgroundJob(jobId, pid) {
   if (!JOB_ID_RE.test(jobId)) return { ok: false, code: 'invalid', message: 'Bad background job id.' };
-  const r = await run('claude', ['stop', jobId], { timeout: 20000, shell: IS_WINDOWS });
+  const r = await askClaude(['stop', jobId], { timeoutMs: 20000 });
   if (r.timedOut) return { ok: false, code: 'timeout', message: 'claude stop did not finish in 20 s.' };
   if (r.code !== 0) {
     const line = (r.stderr || r.stdout).trim().split('\n')[0];
-    if (/no job matching/i.test(line) && !pidAlive(pid)) return { ok: false, code: 'gone', message: 'The background job is already gone.' };
-    return { ok: false, code: 'failed', message: line || ('claude stop exit ' + r.code) };
+    if (/no (job|session) matching/i.test(line) && !pidAlive(pid)) return { ok: false, code: 'gone', message: 'The background job is already gone.' };
+    return { ok: false, code: 'failed', message: claudeFailure(line || ('claude stop exit ' + r.code), r) };
   }
   for (let i = 0; i < 50 && pidAlive(pid); i++) await new Promise((res) => setTimeout(res, 100));
   if (pidAlive(pid)) return { ok: false, code: 'partial', message: 'claude stop returned but pid ' + pid + ' is still alive.' };
@@ -3184,6 +3317,9 @@ module.exports = {
   boardAlive,
   boardVersion,
   versionAtLeast,
+  setClaudeCommand,
+  claudeCommand,
+  installedClaudeFolder,
   windowIdForExthost,
   pidAlive,
   readRegistry,

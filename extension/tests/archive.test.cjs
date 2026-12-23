@@ -190,7 +190,7 @@ test('doEndSession: a background job the daemon does not know is refused while i
   try {
     fs.writeFileSync(record, JSON.stringify({ sessionId: C, status: 'idle', procStart: '0' }));
     process.env.SB_SHIM_AGENTS = JSON.stringify([{ id: C.slice(0, 8), sessionId: C, pid: child.pid, status: 'idle', kind: 'background', cwd: tmp, name: 'bg' }]);
-    process.env.SB_SHIM_STOP_FAIL = '1';
+    process.env.SB_SHIM_STOP_FAIL = 'job';
     await core.snapshot();
     const out = await core.endSession(C, { archive: true });
     assert.deepEqual([out.ok, out.code, out.archived], [false, 'failed', false], JSON.stringify(out));
@@ -201,6 +201,27 @@ test('doEndSession: a background job the daemon does not know is refused while i
     delete process.env.SB_SHIM_STOP_FAIL;
     try { child.kill(); } catch (_) { /* gone */ }
     try { fs.unlinkSync(record); } catch (_) { /* gone */ }
+  }
+});
+
+test('doEndSession: a background job that ended by itself meanwhile is gone, in the words of an older and of the current Claude Code', winOnly, async () => {
+  for (const word of ['job', 'session']) {
+    const child = spawn(process.execPath, ['-e', 'setTimeout(function () {}, 60000)'], { stdio: 'ignore' });
+    const record = path.join(sessionsDir, child.pid + '.json');
+    try {
+      fs.writeFileSync(record, JSON.stringify({ sessionId: C, status: 'idle', procStart: '0' }));
+      process.env.SB_SHIM_AGENTS = JSON.stringify([{ id: C.slice(0, 8), sessionId: C, pid: child.pid, status: 'idle', kind: 'background', cwd: tmp, name: 'bg' }]);
+      process.env.SB_SHIM_STOP_FAIL = word;
+      process.env.SB_SHIM_STOP_KILL_PID = String(child.pid);
+      await core.snapshot();
+      const out = await core.endSession(C, {});
+      assert.deepEqual([out.code, out.message], ['gone', 'The background job is already gone.'], word + ': ' + JSON.stringify(out));
+    } finally {
+      delete process.env.SB_SHIM_STOP_FAIL;
+      delete process.env.SB_SHIM_STOP_KILL_PID;
+      try { child.kill(); } catch (_) { /* gone */ }
+      try { fs.unlinkSync(record); } catch (_) { /* gone */ }
+    }
   }
 });
 

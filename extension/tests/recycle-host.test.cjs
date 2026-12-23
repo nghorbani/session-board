@@ -6,7 +6,7 @@
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { boot, cleanup, vscode } = require('./shim/host.cjs');
+const { boot, cleanup, vscode, core } = require('./shim/host.cjs');
 
 const A = '11111111-2222-4333-8444-555555555555';
 const row = (extra) => Object.assign({ sessionId: A, pid: 100, title: 'Spike', name: 'spike', status: 'idle', cwd: 'C:\\x', window: { id: 1, exthostPid: 1 } }, extra);
@@ -22,7 +22,7 @@ function fakeRecycle(o) {
   f.request = (r) => { f.calls.push(['request', r && r.sessionId]); return f.answer || { ok: true, id: 'r1' }; };
   f.requestOf = () => f.req;
   f.requestGone = () => f.gone;
-  f.refreshHook = () => {};
+  f.refreshHook = () => { if (f.on && f.refreshError) throw new Error(f.refreshError); f.calls.push('refresh'); };
   return f;
 }
 function start(o, rows) {
@@ -34,6 +34,15 @@ function start(o, rows) {
   b.provider.deliverToSession = async (id, text) => { delivered.push([id, text]); return o && o.delivery ? o.delivery : { ok: true }; };
   return Object.assign(b, { recycle, delivered });
 }
+
+test('the start of the board brings the hook up to date; when that fails the board starts and the log says why', () => {
+  const recycle = core.recycle = fakeRecycle({ on: true });                // activate() runs before boot() puts its patches in
+  boot();
+  assert.deepEqual(recycle.calls, ['refresh']);
+  core.recycle = fakeRecycle({ on: true, refreshError: 'settings.json keeps changing; try again' });
+  boot();
+  assert.ok(vscode.__log.some(([lvl, m]) => lvl === 'warn' && /hook was not updated.*keeps changing/.test(m)), JSON.stringify(vscode.__log));
+});
 
 test('off: the first click asks; No changes nothing, Turn on turns it on and goes on with the request', async () => {
   const b = start({ on: false });
@@ -48,6 +57,16 @@ test('off: the first click asks; No changes nothing, Turn on turns it on and goe
   assert.equal(vscode.__infos.length, 2);
   await b.provider.onMessage({ type: 'recycle', sessionId: A });
   assert.equal(vscode.__infos.length, 2, 'on: it does not ask again');
+});
+
+test('the Turn On command while it is on: brings the hook up to date, and says why when it cannot', async () => {
+  const b = start({ on: true });
+  b.recycle.calls.length = 0;                          // the start of the board does it too
+  await vscode.__commands['sessionBoard.recycleOn']();
+  assert.deepEqual([b.recycle.calls, vscode.__infos.pop()], [['refresh'], 'Recycle context is on.']);
+  b.recycle.refreshError = 'settings.json keeps changing; try again';
+  await vscode.__commands['sessionBoard.recycleOn']();
+  assert.match(vscode.__errors.pop(), /keeps changing/);
 });
 
 test('the first click on a session that was open before: it is on now, and the message says from when this one can use it', async () => {

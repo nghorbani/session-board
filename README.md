@@ -29,8 +29,8 @@ shows background agents only, not the sessions you talk to.
   title, the short name or id and the time. Steps, Details, Rename, Move to group, Lock, Mute,
   Recycle context, Archive and End are under ⋯ at the end of the row or a right-click on it.
 - **Groups of your own.** + group makes a group, and Move to group in a row's menu or a drag by
-  the row's grip puts sessions from any window in it. Groups come first, above the window
-  sections, and every window shows the same ones.
+  the row's grip puts sessions from any window in it. Groups with a session
+  of the window you are in stand above the window sections, the others below them.
 - **Told when it matters.** A toast says when a session starts waiting and when one finishes
   its answer. When no VS Code window has focus, one Windows notification says it instead, and
   a click on it opens the session.
@@ -42,8 +42,8 @@ shows background agents only, not the sessions you talk to.
   back on.
 - **One click to the session.** A row opens its session where you keep Claude Code, sidebar
   or editor tab, and brings the right VS Code window to the front.
-- **Context at a glance.** A row shows how much of the context window the session has used
-  once it nears the limit, in amber and then red; Details has the full count.
+- **Context at a glance.** Point at a row to see how much of its context window the session has
+  used. Once it nears the limit the number stays on the row, in amber and then red.
 - **Compact without losing the thread.** Recycle context on a row makes the session write a
   checkpoint, compacts it in the same process and lets it go on with the next step, with one
   click. It asks before the first use, because it adds a hook to your Claude Code settings.
@@ -91,9 +91,9 @@ shows background agents only, not the sessions you talk to.
 
 ## Install
 
-You need Windows, VS Code 1.100 or newer, the Claude Code extension, and the `claude`
-command on your PATH. Recycle context also needs Node.js on the PATH and Claude Code 2.1.322
-or newer.
+You need Windows, VS Code 1.100 or newer and an up-to-date Claude Code extension; the board
+runs the Claude Code that extension brings along. Recycle context also needs Node.js on the
+PATH and Claude Code 2.1.322 or newer.
 
 - **Marketplace**: search for *Session Board* in the Extensions view (once published).
 - **From source**: `pwsh -File build.ps1` packages the extension and installs it; see
@@ -110,7 +110,7 @@ does: a short, hook-free run that makes no model call and uses the CLI's own log
 refreshes every 5 minutes while the view is visible, and on ↻. Subscription plans only;
 API-key billing has no limits to report.
 
-The strip also names the account the `claude` command is signed in with (the email;
+The strip also names the account Claude Code's command line is signed in with (the email;
 organisation and plan on hover), from `claude auth status --json`. That is the CLI's login,
 one per machine, not a per-session account.
 
@@ -119,8 +119,8 @@ one per machine, not a per-session account.
 Everything stays on your machine. Session Board reads the session files and command-line
 output that Claude Code keeps in your user profile, and talks to nothing else. It reads no
 credentials and sends nothing anywhere, with one exception you trigger yourself: ✎ passes a
-few KB of a session's prompts and last answer to the model through your own `claude`
-command, the way a prompt in that session would.
+few KB of a session's prompts and last answer to the model through your own Claude
+Code, the way a prompt in that session would.
 
 The board changes Claude Code's settings only for Recycle context, and only after you turn it
 on: one hook in `~/.claude/settings.json`, and for some seconds per use a limit in the
@@ -133,7 +133,7 @@ Session Board is an independent project. It is not affiliated with or endorsed b
 
 - Windows first: on macOS and Linux the list, the usage strip and the search work, but the
   window mapping and ending sessions do not yet; a click copies the resume command instead.
-- Built against Claude Code 2.1.276 to 2.1.280. The board relies on the local files and
+- Built against Claude Code 2.1.276 to 2.1.357. The board relies on the local files and
   command output Claude Code produces, which can change with a release; when they do, the
   board says so instead of guessing.
 - Developers: [DEVELOPMENT.md](DEVELOPMENT.md) has the layout, the build, how the pieces work

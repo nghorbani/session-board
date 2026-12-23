@@ -15,7 +15,7 @@ const hookApi = require('../recycle-hook.cjs');
 const A = '11111111-2222-4333-8444-555555555555';
 const B = '66666666-7777-4888-9999-000000000000';
 const DEAD = 999999;
-const EVENTS = ['ConfigChange', 'FileChanged', 'PreCompact', 'SessionStart', 'Stop'];
+const EVENTS = ['ConfigChange', 'CwdChanged', 'FileChanged', 'PreCompact', 'SessionStart', 'Stop'];
 
 function world(t, settings, opts) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-recycle-board-'));
@@ -32,7 +32,7 @@ const listen = (w, id) => hookApi.createStore(path.join(w.dataDir, 'recycle'), {
 
 const MINE = JSON.stringify({ model: 'opus', hooks: { Stop: [{ hooks: [{ type: 'command', command: 'node mine.cjs' }] }], PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'x' }] }] }, env: { A: '1' } }, null, 2) + '\n';
 
-test('turning on adds the five events next to the user\'s own hooks and keeps a copy; turning off gives the same file back', (t) => {
+test('turning on adds the six events next to the user\'s own hooks and keeps a copy; turning off gives the same file back', (t) => {
   const w = world(t, MINE);
   assert.deepEqual(w.recycle.state(), { on: false });
   w.recycle.turnOn();
@@ -87,7 +87,7 @@ test('a settings file that does not parse, or no node: refused, and nothing is w
   assert.equal(fs.existsSync(n.hook), false);
 });
 
-test('only some of the five events left in the file count as off, and turning on completes them', (t) => {
+test('with one of the guards missing from the file it counts as off, and turning on completes them', (t) => {
   const w = world(t, MINE);
   w.recycle.turnOn();
   const s = w.json();
@@ -96,6 +96,17 @@ test('only some of the five events left in the file count as off, and turning on
   assert.deepEqual(w.recycle.state(), { on: false });
   assert.equal(w.recycle.request(row()).ok, false);
   w.recycle.turnOn();
+  assert.deepEqual(w.recycle.state(), { on: true });
+});
+
+test('the user\'s editor puts a byte order mark in front of the file: it stays on, and turning on once more changes nothing', (t) => {
+  const w = world(t, MINE);
+  w.recycle.turnOn();
+  fs.writeFileSync(w.file, '\uFEFF' + w.read());
+  assert.deepEqual(w.recycle.state(), { on: true });
+  const marked = w.read();
+  w.recycle.turnOn();
+  assert.equal(w.read(), marked);
   assert.deepEqual(w.recycle.state(), { on: true });
 });
 
@@ -129,6 +140,134 @@ test('the installed hook is replaced by the same or a newer version, never by an
   fs.writeFileSync(w.hook, newer);
   w.recycle.refreshHook();
   assert.equal(fs.readFileSync(w.hook, 'utf8'), newer);
+});
+
+test('settings of a board without the folder change event stay on and get it at the next start of the board, once; turning off still gives the user\'s file back', (t) => {
+  const w = world(t, MINE);
+  w.recycle.turnOn();
+  const s = w.json();
+  delete s.hooks.CwdChanged;                          // what 0.15.0 wrote
+  fs.writeFileSync(w.file, JSON.stringify(s, null, 2) + '\n');
+  const old = w.read();
+  assert.deepEqual(w.recycle.state(), { on: true }, 'an update does not turn it off');
+  w.recycle.refreshHook();
+  const ours = () => w.json().hooks.CwdChanged.flatMap((g) => g.hooks).filter((h) => (h.args || []).some((a) => a.includes('recycle/hook.cjs')));
+  assert.equal(ours().length, 1);
+  assert.equal(ours()[0].asyncRewake, undefined, 'its output sets the watch, so the session waits for it');
+  assert.equal(fs.readFileSync(w.file + '.bak-session-board', 'utf8'), old, 'a copy first');
+  const done = w.read();
+  w.recycle.refreshHook();
+  assert.equal(w.read(), done, 'nothing more to add');
+  assert.deepEqual(w.recycle.turnOff(), { ok: true });
+  assert.equal(w.read(), MINE);
+  w.recycle.refreshHook();
+  assert.equal(w.read(), MINE, 'off stays off');
+});
+
+test('a settings file that cannot be changed right now leaves the hook on without the new event', (t) => {
+  const w = world(t, MINE);
+  w.recycle.turnOn();
+  const s = w.json();
+  delete s.hooks.CwdChanged;
+  fs.writeFileSync(w.file, JSON.stringify(s));
+  const now = w.read();
+  fs.mkdirSync(w.file + '.bak-session-board.dir');
+  fs.rmSync(w.file + '.bak-session-board');
+  fs.renameSync(w.file + '.bak-session-board.dir', w.file + '.bak-session-board');   // a folder where the copy goes: the write throws
+  assert.throws(() => w.recycle.refreshHook());
+  assert.deepEqual([w.read() === now, w.recycle.state()], [true, { on: true }]);
+  // the new hook is in place, so a session that starts now leaves a good mark, but nothing sets its watch again after a folder change
+  listen(w);
+  assert.match(w.recycle.rowState(row()).blocked, /while it works.*Turn On Recycle Context/);
+  assert.equal(w.recycle.request(row()).ok, false);
+  assert.equal(w.recycle.rowState(row({ status: 'busy' })).blocked, null);
+  fs.rmdirSync(w.file + '.bak-session-board');
+  w.recycle.refreshHook();
+  assert.match(w.recycle.rowState(row()).blocked, /next start/, 'the event is in, but the session may have changed its folder before: its old mark says nothing');
+  listen(w);
+  assert.equal(w.recycle.rowState(row()).blocked, null, 'a mark from now on counts');
+});
+
+test('old marks that cannot be removed leave the update open, so the next try removes them before the event counts as in', (t) => {
+  const w = world(t, MINE);
+  w.recycle.turnOn();
+  const s = w.json();
+  delete s.hooks.CwdChanged;
+  fs.writeFileSync(w.file, JSON.stringify(s));
+  listen(w);
+  const held = t.mock.method(fs, 'rmSync', () => { throw Object.assign(new Error('in use'), { code: 'EPERM' }); });
+  assert.throws(() => w.recycle.refreshHook(), /in use/);
+  held.mock.restore();
+  assert.equal(w.json().hooks.CwdChanged, undefined);
+  w.recycle.refreshHook();
+  assert.match(w.recycle.rowState(row()).blocked, /next start/, 'the old mark is gone');
+});
+
+/** What 0.15.0 wrote, and `act` once while the board brings it up to date: after the old marks went, before settings.json is written. */
+function duringUpdate(t, act) {
+  const w = world(t, MINE);
+  w.recycle.turnOn();
+  const s = w.json();
+  delete s.hooks.CwdChanged;
+  fs.writeFileSync(w.file, JSON.stringify(s, null, 2) + '\n');
+  const rm = fs.rmSync;
+  let done = false;
+  const spy = t.mock.method(fs, 'rmSync', (...args) => {
+    rm.apply(fs, args);
+    if (!done && String(args[0]).endsWith('listening')) { done = true; act(w); }
+  });
+  w.recycle.refreshHook();
+  spy.mock.restore();
+  assert.ok(done);
+  return w;
+}
+
+test('another window turns it off while this one brings the hook up to date: it stays off', (t) => {
+  const w = duringUpdate(t, (x) => {
+    const other = createRecycle({ dataDir: x.dataDir, claudeDir: path.dirname(x.file), supported: true, nodeVersion: () => 'v22.0.0' });
+    assert.deepEqual(other.turnOff(), { ok: true });
+  });
+  assert.deepEqual(w.recycle.state(), { on: false });
+  assert.equal(w.read(), MINE);
+});
+
+test('a session that starts while the hook is brought up to date is not taken for one that listens to folder changes', (t) => {
+  const w = duringUpdate(t, (x) => listen(x));
+  assert.ok(w.json().hooks.CwdChanged);
+  assert.match(w.recycle.rowState(row()).blocked, /next start/);
+  listen(w);
+  assert.equal(w.recycle.rowState(row()).blocked, null, 'a mark from now on counts');
+});
+
+test('a settings file that cannot be read for a moment does not count as off, then or later; turning on once more keeps the marks', (t) => {
+  const w = world(t, MINE);
+  w.recycle.turnOn();
+  listen(w);
+  assert.equal(w.recycle.rowState(row()).blocked, null);
+  fs.writeFileSync(w.file, w.read() + '\n');                               // changed, so it is read again
+  const read = fs.readFileSync;
+  const held = t.mock.method(fs, 'readFileSync', (file, ...rest) => {
+    if (String(file) === w.file) throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+    return read.call(fs, file, ...rest);
+  });
+  assert.deepEqual(w.recycle.state(), { on: true }, 'the last answer holds');
+  held.mock.restore();
+  assert.deepEqual(w.recycle.state(), { on: true });
+  w.recycle.turnOn();
+  w.recycle.turnOn();
+  assert.equal(w.recycle.rowState(row()).blocked, null, 'nothing was missing, so the watches are still there');
+});
+
+test('a session that started under an older hook is offered a recycle only while it works, and the refusal says so', (t) => {
+  const w = world(t, MINE);
+  w.recycle.turnOn();
+  const file = path.join(w.dataDir, 'recycle', 'listening', A + '.json');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ at: Date.now() }));
+  assert.match(w.recycle.rowState(row()).blocked, /while it works.*folder/);
+  assert.equal(w.recycle.rowState(row({ status: 'busy' })).blocked, null);
+  listen(w);
+  assert.equal(w.recycle.rowState(row()).blocked, null, 'its next folder change sets the watch again');
 });
 
 test('what a row may ask for: each refusal says why, and an unsupported platform has no state at all', (t) => {
@@ -175,7 +314,7 @@ test('a request shows on its row from the click to its end; a failure shows with
   assert.equal(w.recycle.requestOf(A).id, r.id);
   w.recycle.sweep([row()], Date.now() + 61000);
   const failed = w.recycle.rowState(row());
-  assert.deepEqual([failed.phase, failed.reason, failed.blocked], ['failed', 'the session did not take the request', null]);
+  assert.deepEqual([failed.phase, failed.reason, failed.blocked], ['failed', 'the session did not take the request; click again while it works', null]);
   assert.equal(w.recycle.rowState(row({ pid: process.ppid })).phase, null, 'another process of the session starts clean');
   assert.equal(w.recycle.rowState(row(), Date.now() + 31 * 60000).phase, null);
 });

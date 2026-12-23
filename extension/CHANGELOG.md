@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.16.0
+
+- Pointing at a session shows how full its context is, as a number left of the row's buttons, and the tooltip gives the count: "context 310k of 920k (34%)". Before, a number showed only past the save line. An ended session shows it too, and so does its Details; without `autoCompactWindow` in your settings it is the token count alone
+- The percentage uses the auto-compact window of the session's model, where Claude Code's `/autocompact` saves it now (`modelSettings` in `settings.json`), and the one at the top level when the model has none. Before, only the top level counted, so with the newer form no row ever showed a percentage or turned amber or red
+- Groups with a session of the window you are in stand above the window sections, the others below them. An ended session counts, whatever the switch shows; an archived one does not. An empty group stays on top, so you can drop a session into it. The browser page keeps every group on top. Move up and Move down work among the groups that stand together
+- Recycle context works again on an idle session that has changed its folder. Claude Code forgets the files a hook watches when a session runs `cd`, so the click was never seen and the row said "not recycled: the session did not take the request" after a minute. The hook now listens to the folder change (`CwdChanged`) and sets the watch again. If Recycle context is on, the board adds this event to your `settings.json` once, with a copy of the file beside it
+- An idle session that started before this update does not show the Recycle button until its next start, resume, compact or folder change, since nobody can tell whether its watch is still there; the menu says so. It can be recycled while it works
+- The board runs the Claude Code that the Claude Code extension brings along, so it needs no `claude` command on your PATH. Before, a missing or old one left the board empty with "claude agents --json failed" and "Unsupported control request subtype: get_usage", often right after the first install. When the extension's one is too old, does not start or crashes, a `claude` on your PATH answers instead. When there is no Claude Code, or only one that is too old, the board now says so and what to update, and it asks for the usage numbers again after a reload or as soon as the extension has another Claude Code
+- Turning Recycle context off in one window holds, also while another window updates its hook
+- A `settings.json` saved with a byte order mark, as some Windows editors do, no longer hides the context percentage or makes Recycle context look turned off
+- The tooltip of a session names its title, which the buttons cover in a narrow side bar while you point at the row
+- While a session is being recycled, the row you point at says how far it is ("saving…") where the context number stands; before, the buttons covered it
+- In a light theme the amber and red numbers for context and usage are dark enough to read
+- A Claude Code that does not answer in 20 seconds is ended completely; before, its process stayed behind with every try
+- After you sign out, the usage strip says "not logged in"; before, it kept the last account
+- Ending or archiving a background job that is already gone works with the current Claude Code, which words that answer differently
+
 ## 0.15.0
 
 - Recycle context: one click saves what a running session is doing, compacts its context and lets it go on, in the same process and without a key press. It is in the row's menu and on the row beside Mute when you point at it, for sessions in a VS Code window with 120k tokens of context or more. The row says pausing, saving and compacting on the way, and "not recycled" with the reason when it fails. The first click asks, because it adds a hook to your Claude Code `settings.json`; "Session Board: Turn Off Recycle Context" takes it out again. Windows only, and it needs Node.js on the PATH and Claude Code 2.1.322 or newer. Sessions that were open before you turn it on can use it from their next start, resume or compact on, or while they work

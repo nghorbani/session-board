@@ -20,12 +20,16 @@ Anthropic; it reads the local files and CLI output that Claude Code leaves on yo
 
 - Windows. Listing and search run anywhere, but the window mapping and ending a session use
   `Win32_Process` and `taskkill`; on other platforms a click copies the resume command.
-- The Claude Code CLI (`claude`) on the PATH VS Code sees, and the Claude Code extension
-  installed (the board opens sessions through it).
+- The Claude Code extension, up to date. The board opens sessions through it and runs the
+  Claude Code it brings along; a `claude` command on your PATH is used only when the
+  extension has none, or one that is too old, does not start or crashes. In a remote window (SSH, a
+  container) the board runs on your own machine, with the Claude Code installed there. Where a
+  click copies `claude --resume <id>` instead of opening the session, running that needs `claude`
+  on PATH.
 - ripgrep (`rg`) on PATH for content search; VS Code's bundled copy is used when found.
   Title search works without it.
 - For Recycle context: Node.js on the PATH and Claude Code 2.1.322 or newer.
-- Tested with Claude Code 2.1.276 to 2.1.284 on VS Code 1.138. The board relies on
+- Tested with Claude Code 2.1.276 to 2.1.357 on VS Code 1.138. The board relies on
   undocumented Claude Code internals (`claude agents --json`, transcript line types, the
   extension's open command and URI handler), so a Claude Code release can break it; when
   the session output changes shape the board says so instead of guessing.
@@ -81,7 +85,8 @@ Anthropic; it reads the local files and CLI output that Claude Code leaves on yo
   since when ("permission prompt · waiting 4m", "working 1m 40s", "answered 2m ago, not
   opened since"). Marks: a lock when the row keeps its place, a struck bell when it is muted,
   and a context number when the context is past the save line (amber) or at the compact line
-  (red). The short name is the one Claude Code gives a running session and other sessions
+  (red). **Pointing at a row shows how full its context is**, left of its buttons, and the
+  tooltip gives the count. The short name is the one Claude Code gives a running session and other sessions
   address it by: its folder and two hex characters, such as `cuvis-ai-8f`. A long name is cut
   in its folder part, never in its last characters. An ended session, or one without a name,
   shows the first 8 characters of its id instead. **The session you are in is highlighted**:
@@ -97,10 +102,12 @@ Anthropic; it reads the local files and CLI output that Claude Code leaves on yo
   it). A group takes sessions from any window: Move to group in a row's menu, or New group…
   there to start one with that row in it; or drag a row by its grip onto a group's head, or
   between a group's rows to lock it at that place, and back onto its own window section to
-  take it out of its group. Groups come first, in their order, above a line;
-  the window sections below list the rows in no group. A grouped row of another window names
-  that window. A group's menu (⋯ on its head, a right-click, or Shift+F10 on a focused head)
-  renames it (F2 does too), moves it up or down, and deletes it: its sessions go back to their
+  take it out of its group. The groups with a session of the window you are in come first, in
+  their order, above a line; an ended session counts, an archived one does not, and an empty
+  group is on top too. Then come the window sections with the rows in no group, and below a
+  second line the other groups. The browser page keeps every group on top. A grouped row of
+  another window names that window. A group's menu (⋯ on its head, a right-click, or Shift+F10 on a focused head)
+  renames it (F2 does too), moves it up or down among the groups it stands with, and deletes it: its sessions go back to their
   windows and nothing is ended or archived. Groups, their order and their folding are shared
   by every window and the browser page and survive restarts; an archived session keeps its
   group and is back in it when unarchived.
@@ -140,7 +147,7 @@ Anthropic; it reads the local files and CLI output that Claude Code leaves on yo
   resume command is copied instead.
 - **Rename… renames the session in Claude Code** with a title suggested from its progress so far:
   one short haiku call over the recent prompts and the last answer (a few KB of the
-  transcript, passed through your own `claude` command the way a prompt would be), hook-free
+  transcript, passed through your own Claude Code the way a prompt would be), hook-free
   and without tools. The board keeps no titles of its own:
   - for a session that is not running (an ended one from the search, or a terminal session
     without a name), a box prefilled with the suggestion opens; Enter writes the title where
@@ -276,9 +283,14 @@ shown as you wrote it.
 
 ## Context marks
 
-The bar appears when `autoCompactWindow` is set in `~/.claude/settings.json`; it turns amber
-at the save mark (`CONTEXT_GUARD_THRESHOLD_TOKENS`, default 92 % of the window) and red at
-the window. Without the setting the row shows the token count only.
+The number on a row you point at is the share of the auto-compact window that the session's last
+answer filled; its tooltip and Details have the token counts. The window comes from
+`~/.claude/settings.json`: `autoCompactWindow` of the session's model in `modelSettings`, where
+`/autocompact` saves it, else the one at the top level. A model whose own context window is
+smaller than that compacts earlier; the board does not know its size. From the save mark on
+(`CONTEXT_GUARD_THRESHOLD_TOKENS`, default 92 % of the window) the number stays on the row in
+amber, and at the window in red. Without a number in the settings (or with `auto`) it is the
+token count, and only on a row you point at.
 
 ## Recycle context
 
@@ -287,13 +299,13 @@ not waiting for an answer. Windows only; it needs Node.js on the PATH and Claude
 or newer.
 
 **Turning it on.** The first click asks, or run "Session Board: Turn On Recycle Context" from
-the command palette. It adds one hook to five events in
-`~/.claude/settings.json` (SessionStart, FileChanged, Stop, ConfigChange, PreCompact) and
+the command palette. It adds one hook to six events in
+`~/.claude/settings.json` (SessionStart, CwdChanged, FileChanged, Stop, ConfigChange, PreCompact) and
 leaves the rest of the file as it is, with a copy beside it (`settings.json.bak-session-board`).
 "Session Board: Turn Off Recycle Context" takes the entries out again; while a session is being
 recycled it says so and leaves them, so try again a minute later. Turn it off before you
-uninstall the board. Sessions that were open before can use it from
-their next start, resume or compact on, or while they work.
+uninstall the board. Sessions that were open before can use it while they work, or from
+their next start, resume, compact or folder change on.
 
 **What happens.** Nothing outside Claude Code can send `/compact` to a running session, so the
 hook lowers the session's own compact limit for about two seconds: it writes
@@ -324,14 +336,14 @@ seconds. Commands a session has already sent in one go all finish before it can 
 
 The strip at the top shows how much of your 5-hour and 7-day usage windows is used and when
 each resets, plus per-model weekly windows and extra usage when your plan has them. Session
-Board asks the `claude` command line for these numbers the same way Claude Code's own usage
+Board asks Claude Code's command line for these numbers the same way Claude Code's own usage
 screen does: a short, hook-free run that makes no model call, starts no MCP server, leaves
 no transcript, and uses the CLI's own login. The board reads no credentials and, apart from
 Rename…, sends nothing anywhere. Refreshed every 5 minutes while the view is visible (15 when hidden) and on ↻;
 when a refresh fails the last numbers stay, with the failure noted underneath. Subscription
 plans only: with API-key billing Claude Code reports no limits.
 
-The strip head also names the account the `claude` command is signed in with: the email, with
+The strip head also names the account Claude Code's command line is signed in with: the email, with
 organisation and plan on hover, read from `claude auth status --json` next to the usage probe.
 It is the CLI's login, one per machine, not a per-session account. A logged-out CLI shows "not
 logged in", and a Claude Code release without that command shows no account.

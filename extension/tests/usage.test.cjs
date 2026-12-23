@@ -280,6 +280,21 @@ test('fetchUsage: timeout kills the shim tree', async () => {
   assert.throws(() => process.kill(pid, 0), 'the shim process should be gone');
 });
 
+test('refreshUsageIfStale: a stored error is asked again once per Claude Code, however fresh it is', async () => {
+  process.env.SB_SHIM_MODE = 'ok';
+  const at = Date.now();
+  await core.fetchUsage(FAST);                                             // this process asked `claude` from PATH
+  writeCache({ at: at + 60000, available: true, windows: null, error: 'Unsupported control request subtype: get_usage', errorAt: at + 60000 });
+  assert.equal(core.refreshUsageIfStale(300000), null, 'this process asked that one already');
+  core.setClaudeCommand(() => path.join(__dirname, 'shim', core.IS_WINDOWS ? 'claude.cmd' : 'claude'));   // the same stand-in, by its path
+  try {
+    assert.notEqual(core.refreshUsageIfStale(300000), null, 'another Claude Code is there');
+    await core.fetchUsage(FAST);                                           // the probe itself, without the pause between two of them
+    writeCache({ at: at + 120000, available: true, windows: null, error: 'from another window', errorAt: at + 120000 });
+    assert.equal(core.refreshUsageIfStale(300000), null, 'asked already: two windows do not keep each other busy');
+  } finally { core.setClaudeCommand(null); }
+});
+
 test('refreshUsageIfStale: fresh cache skips, stale cache probes', async () => {
   process.env.SB_SHIM_MODE = 'ok';
   writeCache({ at: Date.now(), available: true, windows: { five_hour: { usedPct: 1 } } });

@@ -355,6 +355,7 @@ class BoardProvider {
         snap.thisWindowId = core.windowIdForExthost(process.pid) || null;   // the page lists this window's section first
         const prev = this.last;
         this.last = snap;
+        this.logClaudeCommand();
         this.closeTabsOfNewlyArchived(prev, snap);
         this.noteClaudeArchiveError(snap);
         this.push();
@@ -512,6 +513,16 @@ class BoardProvider {
    * the existing open instead.
    */
   static get STEER_MIN_CLAUDE_VERSION() { return '2.1.322'; }
+
+  /** Which Claude Code answers for this board, in the log. */
+  logClaudeCommand() {
+    const command = core.claudeCommand();
+    if (command === this.loggedCommand) return;
+    this.loggedCommand = command;
+    this.log.info(command === 'claude'
+      ? 'running claude from PATH: the Claude Code extension has no binary, or it did not answer'
+      : 'running the Claude Code extension\'s claude: ' + command);
+  }
 
   /** Whether this window's own Claude Code extension is new enough for prompt hand-over. */
   claudeHandOverOk() {
@@ -1104,9 +1115,9 @@ class BoardProvider {
     const choice = await vscode.window.showInformationMessage('Turn on Recycle context?', {
       modal: true,
       detail: 'One click saves what a session is doing, compacts its context in the same process and lets it go on.\n\n'
-        + 'This adds a hook of the board to five events in your Claude Code settings.json (SessionStart, FileChanged, Stop, ConfigChange, PreCompact). '
+        + 'This adds a hook of the board to six events in your Claude Code settings.json (SessionStart, CwdChanged, FileChanged, Stop, ConfigChange, PreCompact). '
         + 'A copy of the file is kept beside it, and "Session Board: Turn Off Recycle Context" takes the hook out again.\n\n'
-        + 'Sessions that are open now can use it from their next start, resume or compact on, or while they work.',
+        + 'Sessions that are open now can use it while they work, or from their next start, resume, compact or folder change on.',
     }, 'Turn on');
     if (choice !== 'Turn on') return false;
     core.recycle.turnOn();
@@ -1118,6 +1129,7 @@ class BoardProvider {
   async setRecycle(on) {
     try {
       const r = on ? { ok: await this.turnOnRecycle() } : core.recycle.turnOff();
+      if (on && r.ok) core.recycle.refreshHook();           // on already: an update that failed at the start gets another try
       if (r.ok) vscode.window.showInformationMessage('Recycle context is ' + (on ? 'on.' : 'off.'));
       else if (r.message) vscode.window.showWarningMessage('Recycle context was not turned off: ' + r.message);
     } catch (e) {
@@ -1133,7 +1145,7 @@ class BoardProvider {
     try {
       result = await this.turnOnRecycle() ? core.recycle.request(row) : { ok: false, code: 'cancelled', message: '' };
       if (!wasOn && result.code === 'later') {                  // the usual first click: turned on as asked, and not a failure
-        vscode.window.showInformationMessage('Recycle context is on. ' + (row.title || row.name) + ' was open before, so it can use it from its next start, resume or compact on, or while it works.');
+        vscode.window.showInformationMessage('Recycle context is on. ' + (row.title || row.name) + ' was open before, so it can use it while it works, or from its next start, resume, compact or folder change on.');
         result = { ok: false, code: 'turned-on', message: '' };
       }
     } catch (e) {
@@ -1420,6 +1432,14 @@ class BoardProvider {
   }
 }
 
+/** The binary inside the installed Claude Code extension, or null; core.cjs checks that it exists. */
+function bundledClaude() {
+  const ext = vscode.extensions.getExtension('anthropic.claude-code');
+  const binary = (folder) => (folder ? path.join(folder, 'resources', 'native-binary', core.IS_WINDOWS ? 'claude.exe' : 'claude') : null);
+  const own = binary(ext && ext.extensionPath);
+  return own && fs.existsSync(own) ? own : binary(core.installedClaudeFolder());
+}
+
 function activate(context) {
   const log = vscode.window.createOutputChannel('Session Board', { log: true });
   const provider = new BoardProvider(context, log);
@@ -1442,6 +1462,8 @@ function activate(context) {
     { dispose: () => provider.stop() },
   );
   log.info('activated in extension host ' + process.pid + ' as ' + ((context.extension && context.extension.id) || core.EXTENSION_ID));
+  core.setClaudeCommand(bundledClaude);
+  provider.logClaudeCommand();
   if (!core.IS_WINDOWS && !context.globalState.get('platformNoticeShown')) {
     context.globalState.update('platformNoticeShown', true);
     vscode.window.showInformationMessage(

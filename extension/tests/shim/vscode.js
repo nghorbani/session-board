@@ -42,6 +42,7 @@ const api = {
   __log: [],           // [level, message] from the output channel
   __warnings: [],      // showWarningMessage texts
   __infos: [],         // showInformationMessage texts
+  __errors: [],        // showErrorMessage texts
   __inputs: [],        // showInputBox options
   __inputAnswer: undefined,   // what showInputBox resolves to (undefined = Escape)
   __executed: [],      // executeCommand calls: [id, ...args]
@@ -73,6 +74,7 @@ const api = {
     api.__log.length = 0;
     api.__warnings.length = 0;
     api.__infos.length = 0;
+    api.__errors.length = 0;
     api.__inputs.length = 0;
     api.__inputAnswer = undefined;
     api.__executed.length = 0;
@@ -115,7 +117,7 @@ const api = {
     setStatusBarMessage: (text) => { api.__status.push(text); return disposable(); },
     showInformationMessage: async (text) => { api.__infos.push(text); return api.__answer; },
     showWarningMessage: async (text) => { api.__warnings.push(text); return api.__answer; },
-    showErrorMessage: async () => undefined,
+    showErrorMessage: async (text) => { api.__errors.push(text); },
     showQuickPick: async (items) => (api.__pick === undefined ? undefined : items[api.__pick]),
     showInputBox: async (opts) => { api.__inputs.push(opts); return api.__inputAnswer; },
     withProgress: (opts, fn) => fn({ report() {} }, { isCancellationRequested: false, onCancellationRequested: () => disposable() }),
