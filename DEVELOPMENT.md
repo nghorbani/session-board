@@ -12,8 +12,8 @@ pull request should bring. The user-facing pages are [README.md](README.md) (rep
   work, and a click copies the resume command instead of jumping.
 - Node 22.13 or newer (the page tests use the global `WebSocket`; the board reads VS Code's
   state database with `node:sqlite`).
-- VS Code 1.100 or newer with the Claude Code extension installed, and the `claude` command
-  line on the PATH VS Code sees.
+- VS Code 1.100 or newer with the Claude Code extension installed. The board in VS Code runs the
+  binary that extension ships; the browser page (`start.ps1`) needs a current `claude` on PATH.
 - ripgrep (`rg`) on PATH for content search; VS Code's bundled copy is found automatically.
 - Chrome or Edge for the page tests and the README screenshots. Without one the page suite is
   skipped with a reason; set `SCREENSHOT_BROWSER` to any Chromium executable otherwise.
@@ -108,6 +108,9 @@ installed.
   `exit2`, `error`), `SB_SHIM_AUTH` the `auth status` reply (`ok`, `notice`, `loggedout`,
   `fail`, `hang`), `SB_SHIM_TITLE` the title call's reply (`ok`, `fail`, `empty`, `hang`);
   `SB_SHIM_BODY` substitutes a whole usage body.
+- `claude-command.test.cjs` and `claude-command-host.test.cjs`: which Claude Code binary runs (the
+  extension's own, else PATH), and the messages for one that is too old (`SB_SHIM_OLD=1`) or
+  missing.
 - `refresh-usage.test.cjs` and `archive-host.test.cjs`: `extension.js` booted by
   `tests/shim/host.cjs` against `tests/shim/vscode.js`, which records registered commands,
   status-bar messages, warnings and log lines so a test can assert on them.
@@ -253,7 +256,8 @@ real `claude` call; new page behaviour gets a scripted snapshot in the page suit
 
 ## How it works
 
-- `core.cjs` runs `claude agents --json` (the built-in agent view renders only background
+- `core.cjs` runs the `claude` binary inside the Claude Code extension (`setClaudeCommand()`; else
+  the one on PATH) with `agents --json` (the built-in agent view renders only background
   sessions; the JSON lists every one) with `CLAUDE*` env vars stripped so it is not treated
   as a nested session, validates the row shape, and enriches rows.
 - Live rows join their transcript `~/.claude/projects/<slug>/<sessionId>.jsonl` via a

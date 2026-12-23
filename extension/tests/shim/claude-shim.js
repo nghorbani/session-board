@@ -7,6 +7,9 @@
 'use strict';
 const fs = require('fs');
 
+// SB_SHIM_OLD=1 plays a CLI from before `agents --json` and `get_usage` (2.1.128 answers so).
+const OLD = process.env.SB_SHIM_OLD === '1';
+if (OLD && process.argv.includes('agents')) { process.stderr.write("error: unknown option '--json'\n"); process.exit(1); }
 if (process.argv.includes('agents')) { process.stdout.write((process.env.SB_SHIM_AGENTS || '[]') + '\n'); process.exit(0); }
 // `claude auth status --json`: the account the CLI is signed in with, by SB_SHIM_AUTH: ok
 // (default), notice (a text line before the JSON), loggedout, fail (exit 1: a CLI without the
@@ -81,6 +84,10 @@ process.stdin.on('end', () => {
   if (mode === 'hang') { setTimeout(() => {}, 120000); return; }
   if (mode === 'garbage') { process.stdout.write('not json at all\n'); process.exit(0); }
   if (mode === 'exit2') { process.stderr.write('boom: bad flag\nmore\n'); process.exit(2); }
+  if (OLD) {
+    process.stdout.write(JSON.stringify({ type: 'control_response', response: { subtype: 'error', request_id: id, error: 'Unsupported control request subtype: get_usage' } }) + '\n');
+    process.exit(0);
+  }
   if (mode === 'error') {
     process.stdout.write(JSON.stringify({ type: 'control_response', response: { subtype: 'error', request_id: id, error: 'get_usage is not supported in this context' } }) + '\n');
     process.exit(0);

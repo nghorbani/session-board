@@ -88,6 +88,43 @@ function run(cmd, args, opts) {
 }
 
 // ---------------------------------------------------------------------------------------
+// Which Claude Code answers
+// ---------------------------------------------------------------------------------------
+//
+// The Claude Code extension ships its own binary and updates itself; the `claude` on PATH can
+// be months older or missing. The host names the extension's binary, and PATH is what is left
+// without it (the browser page, an extension that ships none).
+
+const CLAUDE_TOO_OLD = 'Claude Code is too old for Session Board: update the Claude Code extension, or run `claude update`';
+const CLAUDE_MISSING = 'Claude Code was not found: install the Claude Code extension, or put the `claude` command on your PATH';
+
+let claudeResolver = null;   // () => path of the binary to prefer, or null
+
+function setClaudeCommand(resolver) { claudeResolver = resolver || null; }
+
+/** The binary to run. Asked on every call: an extension update moves its folder. */
+function claudeCommand() {
+  const file = claudeResolver ? claudeResolver() : null;
+  return file && fs.existsSync(file) ? file : 'claude';
+}
+
+/** The command as execFile wants it: shell mode passes it unquoted, and a path can hold a space. */
+function quotedCommand(command) { return IS_WINDOWS && path.isAbsolute(command) ? '"' + command + '"' : command; }
+
+function onPath(command) {
+  const exts = IS_WINDOWS ? ['', ...String(process.env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';')] : [''];
+  return String(process.env.PATH || '').split(path.delimiter).filter(Boolean)
+    .some((dir) => exts.some((ext) => fs.existsSync(path.join(dir.replace(/"/g, ''), command + ext))));
+}
+
+/** What a failed call means for the user: too old, missing, or the CLI's own line. */
+function claudeFailure(line, command) {
+  if (/unknown option '--json'|Unsupported control request subtype/i.test(line)) return CLAUDE_TOO_OLD;
+  if (!path.isAbsolute(command) && !onPath(command)) return CLAUDE_MISSING;   // the shell's own words come in the system language
+  return line;
+}
+
+// ---------------------------------------------------------------------------------------
 // Transcript facts for live rows
 // ---------------------------------------------------------------------------------------
 
@@ -1915,7 +1952,8 @@ async function suggestTitle(sessionId, opts) {
   const timeoutMs = opts.timeoutMs || TITLE_TIMEOUT_MS;
   let timer = null;
   let timedOut = false;
-  const r = await run(opts.command || 'claude', args, {
+  const command = opts.command || claudeCommand();
+  const r = await run(quotedCommand(command), args, {
     cwd: DATA_DIR, shell: IS_WINDOWS, maxBuffer: 4 * 1024 * 1024,
     onChild: (child) => {
       try { child.stdin.end(TITLE_INSTRUCTION + excerpt + '\n'); } catch (_) { /* child gone */ }
@@ -1924,7 +1962,7 @@ async function suggestTitle(sessionId, opts) {
   });
   clearTimeout(timer);
   if (timedOut) return { ok: false, code: 'timeout', message: 'claude did not answer within ' + Math.round(timeoutMs / 1000) + ' s' };
-  if (r.code !== 0) return { ok: false, code: 'failed', message: firstLine(r.stderr) || firstLine(r.stdout) || ('claude exited with ' + r.code) };
+  if (r.code !== 0) return { ok: false, code: 'failed', message: claudeFailure(firstLine(r.stderr) || firstLine(r.stdout) || ('claude exited with ' + r.code), command) };
   const title = cleanTitle(r.stdout);
   if (!title) return { ok: false, code: 'empty', message: 'the model returned no title' };
   return { ok: true, title };
@@ -2119,7 +2157,8 @@ async function probeUsage(opts) {
   const timeoutMs = opts.timeoutMs || USAGE_TIMEOUT_MS;
   let timer = null;
   let timedOut = false;
-  const r = await run(opts.command || 'claude', args, {
+  const command = opts.command || claudeCommand();
+  const r = await run(quotedCommand(command), args, {
     cwd: DATA_DIR, shell: IS_WINDOWS, maxBuffer: 4 * 1024 * 1024,
     onChild: (child) => {
       try { child.stdin.end(request + '\n'); } catch (_) { /* child gone */ }
@@ -2130,8 +2169,8 @@ async function probeUsage(opts) {
   if (timedOut) return { error: 'claude did not answer within ' + Math.round(timeoutMs / 1000) + ' s' };
   const reply = findControlResponse(r.stdout, requestId);
   if (reply && reply.subtype === 'success') return parseUsageResponse(reply.response);
-  if (reply) return { error: String(reply.error || 'get_usage rejected') };
-  if (r.code !== 0) return { error: firstLine(r.stderr) || ('claude exited with ' + r.code) };
+  if (reply) return { error: claudeFailure(String(reply.error || 'get_usage rejected'), command) };
+  if (r.code !== 0) return { error: claudeFailure(firstLine(r.stderr) || ('claude exited with ' + r.code), command) };
   return { error: 'no usage reply from claude' };
 }
 
@@ -2166,7 +2205,8 @@ async function probeAccount(opts) {
   const timeoutMs = opts.accountTimeoutMs || ACCOUNT_TIMEOUT_MS;
   let timer = null;
   let timedOut = false;
-  const r = await run(opts.command || 'claude', ['auth', 'status', '--json'], {
+  const command = opts.command || claudeCommand();
+  const r = await run(quotedCommand(command), ['auth', 'status', '--json'], {
     cwd: DATA_DIR, shell: IS_WINDOWS, maxBuffer: 1024 * 1024,
     onChild: (child) => {
       try { child.stdin.end(); } catch (_) { /* child gone */ }
@@ -2175,7 +2215,7 @@ async function probeAccount(opts) {
   });
   clearTimeout(timer);
   if (timedOut) return { error: 'claude did not answer within ' + Math.round(timeoutMs / 1000) + ' s' };
-  if (r.code !== 0) return { error: firstLine(r.stderr) || firstLine(r.stdout) || ('claude exited with ' + r.code) };
+  if (r.code !== 0) return { error: claudeFailure(firstLine(r.stderr) || firstLine(r.stdout) || ('claude exited with ' + r.code), command) };
   return parseAuthStatus(r.stdout);
 }
 
@@ -2564,11 +2604,15 @@ function validRow(r) {
 
 function fetchAgents() {
   return new Promise((resolve, reject) => {
-    execFile('claude', ['agents', '--json'], {
+    const command = claudeCommand();
+    execFile(quotedCommand(command), ['agents', '--json'], {
       env: strippedEnv(), timeout: AGENTS_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024,
       windowsHide: true, shell: IS_WINDOWS,       // resolve claude.cmd/.exe off PATH
-    }, (err, stdout) => {
-      if (err) return reject(new Error('claude agents --json failed: ' + String(err.message || err).split('\n')[0]));
+    }, (err, stdout, stderr) => {
+      if (err) {
+        const line = 'claude agents --json failed: ' + (firstLine(stderr) || firstLine(err.message || err));
+        return reject(new Error(claudeFailure(line, command)));
+      }
       let parsed;
       try { parsed = JSON.parse(stdout); } catch (e) { return reject(new Error('claude agents --json returned no JSON')); }
       if (!Array.isArray(parsed) || !parsed.every(validRow)) {
@@ -2826,7 +2870,7 @@ const JOB_ID_RE = /^[A-Za-z0-9-]{1,64}$/;   // the shell path concatenates argum
 /** `claude stop <job>` for a background job, then wait for its process to go. */
 async function stopBackgroundJob(jobId, pid) {
   if (!JOB_ID_RE.test(jobId)) return { ok: false, code: 'invalid', message: 'Bad background job id.' };
-  const r = await run('claude', ['stop', jobId], { timeout: 20000, shell: IS_WINDOWS });
+  const r = await run(quotedCommand(claudeCommand()), ['stop', jobId], { timeout: 20000, shell: IS_WINDOWS });
   if (r.timedOut) return { ok: false, code: 'timeout', message: 'claude stop did not finish in 20 s.' };
   if (r.code !== 0) {
     const line = (r.stderr || r.stdout).trim().split('\n')[0];
@@ -3184,6 +3228,8 @@ module.exports = {
   boardAlive,
   boardVersion,
   versionAtLeast,
+  setClaudeCommand,
+  claudeCommand,
   windowIdForExthost,
   pidAlive,
   readRegistry,

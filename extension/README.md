@@ -20,8 +20,9 @@ Anthropic; it reads the local files and CLI output that Claude Code leaves on yo
 
 - Windows. Listing and search run anywhere, but the window mapping and ending a session use
   `Win32_Process` and `taskkill`; on other platforms a click copies the resume command.
-- The Claude Code CLI (`claude`) on the PATH VS Code sees, and the Claude Code extension
-  installed (the board opens sessions through it).
+- The Claude Code extension, up to date. The board opens sessions through it and runs the
+  Claude Code it brings along; a `claude` command on your PATH is used only when the
+  extension has none.
 - ripgrep (`rg`) on PATH for content search; VS Code's bundled copy is used when found.
   Title search works without it.
 - For Recycle context: Node.js on the PATH and Claude Code 2.1.322 or newer.

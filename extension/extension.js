@@ -513,6 +513,13 @@ class BoardProvider {
    */
   static get STEER_MIN_CLAUDE_VERSION() { return '2.1.322'; }
 
+  /** Which Claude Code answers for this board, in the log. */
+  logClaudeCommand() {
+    const command = core.claudeCommand();
+    if (command === 'claude') { this.log.info('running claude from PATH: no binary in the Claude Code extension'); return; }
+    this.log.info('running the Claude Code extension\'s claude ' + vscode.extensions.getExtension('anthropic.claude-code').packageJSON.version + ': ' + command);
+  }
+
   /** Whether this window's own Claude Code extension is new enough for prompt hand-over. */
   claudeHandOverOk() {
     const ext = vscode.extensions.getExtension('anthropic.claude-code');
@@ -1421,6 +1428,13 @@ class BoardProvider {
   }
 }
 
+/** The binary inside the installed Claude Code extension, or null; core.cjs checks that it exists. */
+function bundledClaude() {
+  const ext = vscode.extensions.getExtension('anthropic.claude-code');
+  if (!ext || !ext.extensionPath) return null;
+  return path.join(ext.extensionPath, 'resources', 'native-binary', core.IS_WINDOWS ? 'claude.exe' : 'claude');
+}
+
 function activate(context) {
   const log = vscode.window.createOutputChannel('Session Board', { log: true });
   const provider = new BoardProvider(context, log);
@@ -1443,6 +1457,8 @@ function activate(context) {
     { dispose: () => provider.stop() },
   );
   log.info('activated in extension host ' + process.pid + ' as ' + ((context.extension && context.extension.id) || core.EXTENSION_ID));
+  core.setClaudeCommand(bundledClaude);
+  provider.logClaudeCommand();
   if (!core.IS_WINDOWS && !context.globalState.get('platformNoticeShown')) {
     context.globalState.update('platformNoticeShown', true);
     vscode.window.showInformationMessage(

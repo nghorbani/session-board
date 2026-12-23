@@ -91,9 +91,9 @@ shows background agents only, not the sessions you talk to.
 
 ## Install
 
-You need Windows, VS Code 1.100 or newer, the Claude Code extension, and the `claude`
-command on your PATH. Recycle context also needs Node.js on the PATH and Claude Code 2.1.322
-or newer.
+You need Windows, VS Code 1.100 or newer and an up-to-date Claude Code extension; the board
+runs the Claude Code that extension brings along. Recycle context also needs Node.js on the
+PATH and Claude Code 2.1.322 or newer.
 
 - **Marketplace**: search for *Session Board* in the Extensions view (once published).
 - **From source**: `pwsh -File build.ps1` packages the extension and installs it; see

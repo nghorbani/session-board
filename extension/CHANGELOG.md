@@ -6,6 +6,7 @@
 - Groups with a session of the window you are in stand above the window sections, the others below them. An ended session counts, whatever the switch shows; an archived one does not. An empty group stays on top, so you can drop a session into it. The browser page keeps every group on top. Move up and Move down work among the groups that stand together
 - Recycle context works again on an idle session that has changed its folder. Claude Code forgets the files a hook watches when a session runs `cd`, so the click was never seen and the row said "not recycled: the session did not take the request" after a minute. The hook now listens to the folder change (`CwdChanged`) and sets the watch again. If Recycle context is on, the board adds this event to your `settings.json` once, with a copy of the file beside it
 - An idle session that started before this update does not show the Recycle button until its next start, resume, compact or folder change, since nobody can tell whether its watch is still there; the menu says so. It can be recycled while it works
+- The board runs the Claude Code that the Claude Code extension brings along, so it needs no `claude` command on your PATH. Before, a missing or old one left the board empty with "claude agents --json failed" and "Unsupported control request subtype: get_usage", often right after the first install. When there is no Claude Code, or one that is too old, the board now says so and what to update
 
 ## 0.15.0
 
