@@ -17,6 +17,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-host-'));
 process.env.LOCALAPPDATA = tmp;
 process.env.XDG_DATA_HOME = tmp;
 process.env.SB_CODE_USER_DIR = path.join(tmp, "User");   // never the real state.vscdb
+process.env.SB_VSCODE_EXTENSIONS_JSON = process.env.SB_VSCODE_EXTENSIONS_JSON || path.join(tmp, 'extensions', 'extensions.json');   // nor the real list of extensions
 
 // `require('vscode')` only resolves inside an extension host; point it at the stub.
 const resolveFilename = Module._resolveFilename;

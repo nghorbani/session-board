@@ -22,11 +22,14 @@ Anthropic; it reads the local files and CLI output that Claude Code leaves on yo
   `Win32_Process` and `taskkill`; on other platforms a click copies the resume command.
 - The Claude Code extension, up to date. The board opens sessions through it and runs the
   Claude Code it brings along; a `claude` command on your PATH is used only when the
-  extension has none.
+  extension has none, or one that is too old, does not start or crashes. In a remote window (SSH, a
+  container) the board runs on your own machine, with the Claude Code installed there. Where a
+  click copies `claude --resume <id>` instead of opening the session, running that needs `claude`
+  on PATH.
 - ripgrep (`rg`) on PATH for content search; VS Code's bundled copy is used when found.
   Title search works without it.
 - For Recycle context: Node.js on the PATH and Claude Code 2.1.322 or newer.
-- Tested with Claude Code 2.1.276 to 2.1.284 on VS Code 1.138. The board relies on
+- Tested with Claude Code 2.1.276 to 2.1.357 on VS Code 1.138. The board relies on
   undocumented Claude Code internals (`claude agents --json`, transcript line types, the
   extension's open command and URI handler), so a Claude Code release can break it; when
   the session output changes shape the board says so instead of guessing.
@@ -144,7 +147,7 @@ Anthropic; it reads the local files and CLI output that Claude Code leaves on yo
   resume command is copied instead.
 - **Rename… renames the session in Claude Code** with a title suggested from its progress so far:
   one short haiku call over the recent prompts and the last answer (a few KB of the
-  transcript, passed through your own `claude` command the way a prompt would be), hook-free
+  transcript, passed through your own Claude Code the way a prompt would be), hook-free
   and without tools. The board keeps no titles of its own:
   - for a session that is not running (an ended one from the search, or a terminal session
     without a name), a box prefilled with the suggestion opens; Enter writes the title where
@@ -280,11 +283,14 @@ shown as you wrote it.
 
 ## Context marks
 
-The number on a row you point at is the share of `autoCompactWindow` in
-`~/.claude/settings.json` that the session's last answer filled; its tooltip and Details have the
-token counts. From the save mark on (`CONTEXT_GUARD_THRESHOLD_TOKENS`, default 92 % of the
-window) the number stays on the row in amber, and at the window in red. Without the setting it is
-the token count, and only on a row you point at.
+The number on a row you point at is the share of the auto-compact window that the session's last
+answer filled; its tooltip and Details have the token counts. The window comes from
+`~/.claude/settings.json`: `autoCompactWindow` of the session's model in `modelSettings`, where
+`/autocompact` saves it, else the one at the top level. A model whose own context window is
+smaller than that compacts earlier; the board does not know its size. From the save mark on
+(`CONTEXT_GUARD_THRESHOLD_TOKENS`, default 92 % of the window) the number stays on the row in
+amber, and at the window in red. Without a number in the settings (or with `auto`) it is the
+token count, and only on a row you point at.
 
 ## Recycle context
 
@@ -330,14 +336,14 @@ seconds. Commands a session has already sent in one go all finish before it can 
 
 The strip at the top shows how much of your 5-hour and 7-day usage windows is used and when
 each resets, plus per-model weekly windows and extra usage when your plan has them. Session
-Board asks the `claude` command line for these numbers the same way Claude Code's own usage
+Board asks Claude Code's command line for these numbers the same way Claude Code's own usage
 screen does: a short, hook-free run that makes no model call, starts no MCP server, leaves
 no transcript, and uses the CLI's own login. The board reads no credentials and, apart from
 Rename…, sends nothing anywhere. Refreshed every 5 minutes while the view is visible (15 when hidden) and on ↻;
 when a refresh fails the last numbers stay, with the failure noted underneath. Subscription
 plans only: with API-key billing Claude Code reports no limits.
 
-The strip head also names the account the `claude` command is signed in with: the email, with
+The strip head also names the account Claude Code's command line is signed in with: the email, with
 organisation and plan on hover, read from `claude auth status --json` next to the usage probe.
 It is the CLI's login, one per machine, not a per-session account. A logged-out CLI shows "not
 logged in", and a Claude Code release without that command shows no account.

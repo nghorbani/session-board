@@ -109,8 +109,10 @@ installed.
   `fail`, `hang`), `SB_SHIM_TITLE` the title call's reply (`ok`, `fail`, `empty`, `hang`);
   `SB_SHIM_BODY` substitutes a whole usage body.
 - `claude-command.test.cjs` and `claude-command-host.test.cjs`: which Claude Code binary runs (the
-  extension's own, else PATH), and the messages for one that is too old (`SB_SHIM_OLD=1`) or
-  missing.
+  extension's own, else PATH), and the messages for one that is too old (`SB_SHIM_OLD=1`),
+  crashes or is missing.
+- `context-limit.test.cjs`: which auto-compact window a row is measured against (the one of its
+  model in `modelSettings`, else the one at the top level), on running and ended rows.
 - `refresh-usage.test.cjs` and `archive-host.test.cjs`: `extension.js` booted by
   `tests/shim/host.cjs` against `tests/shim/vscode.js`, which records registered commands,
   status-bar messages, warnings and log lines so a test can assert on them.
@@ -256,10 +258,11 @@ real `claude` call; new page behaviour gets a scripted snapshot in the page suit
 
 ## How it works
 
-- `core.cjs` runs the `claude` binary inside the Claude Code extension (`setClaudeCommand()`; else
-  the one on PATH) with `agents --json` (the built-in agent view renders only background
-  sessions; the JSON lists every one) with `CLAUDE*` env vars stripped so it is not treated
-  as a nested session, validates the row shape, and enriches rows.
+- `core.cjs` runs the `claude` binary inside the Claude Code extension (`setClaudeCommand()`; the
+  one on PATH when there is none, or when it is too old, does not start or crashes) with `agents --json`
+  (the built-in agent view renders only background sessions; the JSON lists every one) with
+  `CLAUDE*` env vars stripped so it is not treated as a nested session, validates the row shape,
+  and enriches rows.
 - Live rows join their transcript `~/.claude/projects/<slug>/<sessionId>.jsonl` via a
   filename index (deriving the path from the cwd matches only two thirds of sessions).
   Context tokens come from the tail of the transcript, the same formula the context-guard
@@ -366,8 +369,9 @@ real `claude` call; new page behaviour gets a scripted snapshot in the page suit
   --output-format stream-json --verbose --no-session-persistence --settings <file>
   --disable-slash-commands --strict-mcp-config --mcp-config <file>` (both files live in
   `%LOCALAPPDATA%\SessionBoard`, holding `{"disableAllHooks":true}` and `{"mcpServers":{}}`;
-  files, not inline JSON, because the spawn goes through `cmd.exe` and Node does not quote
-  arguments in shell mode) and writes one line on stdin:
+  files, not inline JSON, because `claude` from PATH goes through `cmd.exe`, where
+  `launchClaude()` puts quotes around an argument but does not escape quotes inside it; the
+  extension's `claude.exe` is started directly) and writes one line on stdin:
   `{"type":"control_request","request_id":"…","request":{"subtype":"get_usage","skip_behaviors":true}}`.
   The CLI answers with a `control_response` carrying `rate_limits` and exits; no model
   call, no hooks, no MCP servers, no transcript. `rate_limits.limits` is the list Claude

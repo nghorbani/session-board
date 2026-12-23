@@ -355,6 +355,7 @@ class BoardProvider {
         snap.thisWindowId = core.windowIdForExthost(process.pid) || null;   // the page lists this window's section first
         const prev = this.last;
         this.last = snap;
+        this.logClaudeCommand();
         this.closeTabsOfNewlyArchived(prev, snap);
         this.noteClaudeArchiveError(snap);
         this.push();
@@ -516,8 +517,11 @@ class BoardProvider {
   /** Which Claude Code answers for this board, in the log. */
   logClaudeCommand() {
     const command = core.claudeCommand();
-    if (command === 'claude') { this.log.info('running claude from PATH: no binary in the Claude Code extension'); return; }
-    this.log.info('running the Claude Code extension\'s claude ' + vscode.extensions.getExtension('anthropic.claude-code').packageJSON.version + ': ' + command);
+    if (command === this.loggedCommand) return;
+    this.loggedCommand = command;
+    this.log.info(command === 'claude'
+      ? 'running claude from PATH: the Claude Code extension has no binary, or it did not answer'
+      : 'running the Claude Code extension\'s claude: ' + command);
   }
 
   /** Whether this window's own Claude Code extension is new enough for prompt hand-over. */
@@ -1431,8 +1435,9 @@ class BoardProvider {
 /** The binary inside the installed Claude Code extension, or null; core.cjs checks that it exists. */
 function bundledClaude() {
   const ext = vscode.extensions.getExtension('anthropic.claude-code');
-  if (!ext || !ext.extensionPath) return null;
-  return path.join(ext.extensionPath, 'resources', 'native-binary', core.IS_WINDOWS ? 'claude.exe' : 'claude');
+  const binary = (folder) => (folder ? path.join(folder, 'resources', 'native-binary', core.IS_WINDOWS ? 'claude.exe' : 'claude') : null);
+  const own = binary(ext && ext.extensionPath);
+  return own && fs.existsSync(own) ? own : binary(core.installedClaudeFolder());
 }
 
 function activate(context) {

@@ -54,19 +54,22 @@ function createRecycle(deps) {
 
   // -- on and off --------------------------------------------------------------------------
 
+  const parse = (text) => JSON.parse(text.replace(/^\uFEFF/, ''));          // some editors put a byte order mark in front
   const isOurs = (h) => Boolean(h) && Array.isArray(h.args) && h.args.includes(hookPath);
   const groupsOf = (settings, ev) => (settings.hooks && Array.isArray(settings.hooks[ev]) ? settings.hooks[ev] : []);
   const hasOurs = (settings, ev) => groupsOf(settings, ev).some((g) => g && Array.isArray(g.hooks) && g.hooks.some(isOurs));
+  const hasAll = (settings, events) => events.every((ev) => hasOurs(settings, ev));
 
   /** What settings.json holds of ours: { on, complete }, read again when the file changed. */
   function registered() {
     let key = null;
     try { const st = fs.statSync(settingsFile); key = st.mtimeMs + ':' + st.size; } catch (_) { /* no file: off */ }
     if (key !== cached.key || key === null) {
-      const has = (events) => events.every((ev) => hasOurs(s, ev));
       let s = null;
-      try { s = JSON.parse(fs.readFileSync(settingsFile, 'utf8')); } catch (_) { /* missing, or does not parse: off */ }
-      cached = { key, on: Boolean(s) && has(NEEDED), complete: Boolean(s) && has(Object.keys(EVENTS)) };
+      try { s = parse(fs.readFileSync(settingsFile, 'utf8')); } catch (e) {
+        if (e && e.code && e.code !== 'ENOENT') return cached;                // refused for now: the last answer holds, and the next call reads again
+      }                                                                       // missing, or does not parse: off
+      cached = { key, on: Boolean(s) && hasAll(s, NEEDED), complete: Boolean(s) && hasAll(s, Object.keys(EVENTS)) };
     }
     return cached;
   }
@@ -88,21 +91,27 @@ function createRecycle(deps) {
     return settings;
   }
 
-  /** Change settings.json: a copy beside it first, the same formatting, and no write over a change made meanwhile. */
-  function editSettings(change) {
+  /**
+   * Change settings.json: a copy beside it first, the same formatting, and no write over a change made meanwhile.
+   * `change` gives null to leave the file as it is; `first` runs only when there is something to write. True when it wrote.
+   */
+  function editSettings(change, first) {
     let file = settingsFile;
     try { file = fs.realpathSync(settingsFile); } catch (_) { /* not there yet */ }   // a linked file stays a link
     for (let i = 0; i < 5; i++) {
       const before = store.readText(file);
       let settings = {};
       if (before !== null) {
-        try { settings = JSON.parse(before.replace(/^\uFEFF/, '')); } catch (_) { settings = null; }
+        try { settings = parse(before); } catch (_) { settings = null; }
         if (!settings || typeof settings !== 'object' || Array.isArray(settings)) throw new Error(settingsFile + ' does not parse, so it was left as it is');
       }
-      const text = hookApi.formatLike(before, change(settings));
-      if (text === before) return;
+      const had = JSON.stringify(settings);
+      const next = change(settings);
+      if (!next || JSON.stringify(next) === had) return false;               // the content counts, not how the user laid it out
+      const text = hookApi.formatLike(before, next);
+      if (first) first();
       if (before !== null) fs.writeFileSync(settingsFile + '.bak-session-board', before);
-      if (store.writeText(file, text, () => store.readText(file) === before)) return;
+      if (store.writeText(file, text, () => store.readText(file) === before)) return true;
     }
     throw new Error(settingsFile + ' keeps changing; try again');
   }
@@ -116,7 +125,7 @@ function createRecycle(deps) {
   function refreshHook() {
     if (!deps.supported || !registered().on) return;
     installHook();
-    if (!registered().complete) register();
+    if (!registered().complete) register(true);
   }
 
   function turnOn() {
@@ -127,12 +136,14 @@ function createRecycle(deps) {
   }
 
   /**
-   * Our entries into settings.json. A mark from before says nothing, as that session's watch may have gone with an event
-   * that was missing: the marks go first, so a removal that fails leaves the entries incomplete for the next try.
+   * Our entries into settings.json; `update`: only while they still count as on, as another window may turn them off
+   * meanwhile. A mark from before says nothing, as that session's watch may have gone with an event that was missing: the
+   * marks go first, so a removal that fails leaves the entries incomplete for the next try, and once more after the write,
+   * for a session that started or changed its folder in between.
    */
-  function register() {
-    forgetListening();
-    editSettings((settings) => {
+  function register(update) {
+    const wrote = editSettings((settings) => {
+      if (update && !hasAll(settings, NEEDED)) return null;
       without(settings);
       settings.hooks = settings.hooks || {};
       for (const [ev, e] of Object.entries(EVENTS)) {
@@ -140,14 +151,15 @@ function createRecycle(deps) {
         settings.hooks[ev] = (Array.isArray(settings.hooks[ev]) ? settings.hooks[ev] : []).concat([group]);
       }
       return settings;
-    });
+    }, forgetListening);
+    if (wrote) forgetListening();
   }
   const forgetListening = () => fs.rmSync(path.join(root, 'listening'), { recursive: true, force: true });
 
   function turnOff() {
     if (requests().some((r) => hookApi.ACTIVE.has(r.req.phase))) return { ok: false, message: 'a session is being recycled right now; try again in a minute' };
     editSettings(without);
-    forgetListening();                                      // a watch may go with its hook: a session listens again after its next start
+    forgetListening();                                      // a watch may go with its hook: a session listens again after its next start, resume, compact or folder change
     return { ok: true };
   }
 
@@ -159,7 +171,7 @@ function createRecycle(deps) {
     return names.filter((n) => n.endsWith('.json')).map((n) => ({ id: n.slice(0, -5), req: store.readRequest(n.slice(0, -5)) })).filter((r) => r.req);
   }
 
-  /** Whether the running process of a row watches for requests: its start left the mark, not an earlier run's. */
+  /** Whether the running process of a row watches for requests: its start or a folder change left the mark, not an earlier run. */
   function listens(row) {
     const since = store.listeningSince(row.sessionId);
     return since !== null && since >= Number(row.startedAt || 0) - 1000;

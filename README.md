@@ -110,7 +110,7 @@ does: a short, hook-free run that makes no model call and uses the CLI's own log
 refreshes every 5 minutes while the view is visible, and on ↻. Subscription plans only;
 API-key billing has no limits to report.
 
-The strip also names the account the `claude` command is signed in with (the email;
+The strip also names the account Claude Code's command line is signed in with (the email;
 organisation and plan on hover), from `claude auth status --json`. That is the CLI's login,
 one per machine, not a per-session account.
 
@@ -119,8 +119,8 @@ one per machine, not a per-session account.
 Everything stays on your machine. Session Board reads the session files and command-line
 output that Claude Code keeps in your user profile, and talks to nothing else. It reads no
 credentials and sends nothing anywhere, with one exception you trigger yourself: ✎ passes a
-few KB of a session's prompts and last answer to the model through your own `claude`
-command, the way a prompt in that session would.
+few KB of a session's prompts and last answer to the model through your own Claude
+Code, the way a prompt in that session would.
 
 The board changes Claude Code's settings only for Recycle context, and only after you turn it
 on: one hook in `~/.claude/settings.json`, and for some seconds per use a limit in the
@@ -133,7 +133,7 @@ Session Board is an independent project. It is not affiliated with or endorsed b
 
 - Windows first: on macOS and Linux the list, the usage strip and the search work, but the
   window mapping and ending sessions do not yet; a click copies the resume command instead.
-- Built against Claude Code 2.1.276 to 2.1.280. The board relies on the local files and
+- Built against Claude Code 2.1.276 to 2.1.357. The board relies on the local files and
   command output Claude Code produces, which can change with a release; when they do, the
   board says so instead of guessing.
 - Developers: [DEVELOPMENT.md](DEVELOPMENT.md) has the layout, the build, how the pieces work

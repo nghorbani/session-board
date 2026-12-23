@@ -6,7 +6,7 @@
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { boot, cleanup, vscode } = require('./shim/host.cjs');
+const { boot, cleanup, vscode, core } = require('./shim/host.cjs');
 
 const A = '11111111-2222-4333-8444-555555555555';
 const row = (extra) => Object.assign({ sessionId: A, pid: 100, title: 'Spike', name: 'spike', status: 'idle', cwd: 'C:\\x', window: { id: 1, exthostPid: 1 } }, extra);
@@ -34,6 +34,15 @@ function start(o, rows) {
   b.provider.deliverToSession = async (id, text) => { delivered.push([id, text]); return o && o.delivery ? o.delivery : { ok: true }; };
   return Object.assign(b, { recycle, delivered });
 }
+
+test('the start of the board brings the hook up to date; when that fails the board starts and the log says why', () => {
+  const recycle = core.recycle = fakeRecycle({ on: true });                // activate() runs before boot() puts its patches in
+  boot();
+  assert.deepEqual(recycle.calls, ['refresh']);
+  core.recycle = fakeRecycle({ on: true, refreshError: 'settings.json keeps changing; try again' });
+  boot();
+  assert.ok(vscode.__log.some(([lvl, m]) => lvl === 'warn' && /hook was not updated.*keeps changing/.test(m)), JSON.stringify(vscode.__log));
+});
 
 test('off: the first click asks; No changes nothing, Turn on turns it on and goes on with the request', async () => {
   const b = start({ on: false });

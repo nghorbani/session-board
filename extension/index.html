@@ -47,12 +47,14 @@
     font-size: var(--vscode-font-size, 12.5px);
   }
   body.vscode h1 { display: none; }
-  /* the status colours are literals made for dark themes; on a light one they fall under 3:1, these reach 4.5:1 */
+  /* the status colours are literals made for dark themes; on a light one they fall under 3:1, these reach 4.5:1, --warn and --crit also on a hovered row */
   body.vscode-light, body.vscode-high-contrast-light {
     --busy: #0969da;
     --wait: #9a6700;
     --ok: #1a7f37;
     --idle: #6b7280;
+    --warn: #7d4e00;
+    --crit: #b91c28;
   }
 
   * { box-sizing: border-box; }
@@ -234,7 +236,7 @@
   /* the id and the time; the context, Recycle, Mute and Archive are laid over what lies left of them (the marks, the standing context number, the end of the title) while the row is
      hovered or focused. The marks stay outside, so the muted mark that comes and goes never moves the buttons from under the pointer */
   .row .tail { flex: none; position: relative; display: flex; align-items: center; gap: 6px; height: 24px; }
-  .row:hover .line:has(> .tail > .hov) > :is(.mark, .ctxn), .row:focus-within .line:has(> .tail > .hov) > :is(.mark, .ctxn), .row.menu-open .line:has(> .tail > .hov) > :is(.mark, .ctxn) { visibility: hidden; }
+  .row:hover .line:has(> .tail > .hov) > :is(.mark, .ctxn, .rcy), .row:focus-within .line:has(> .tail > .hov) > :is(.mark, .ctxn, .rcy), .row.menu-open .line:has(> .tail > .hov) > :is(.mark, .ctxn, .rcy) { visibility: hidden; }
   .row .hov { position: absolute; right: calc(100% + 2px); top: 0; display: flex; gap: 2px; }
   .row .hov button, .row .hctx {
     flex: none; width: 24px; height: 24px; padding: 0; margin: 0; opacity: 0;   /* not hidden: a render gives the focus back to it */
@@ -248,6 +250,7 @@
   .row .hctx { width: auto; padding: 0 4px; font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .row .hctx.warn { color: var(--warn); }
   .row .hctx.crit { color: var(--crit); }
+  .row .hctx.run { color: var(--busy); }
   .row .hov button:hover { background: color-mix(in srgb, var(--text) 12%, transparent); }
   .row .hov button[aria-disabled="true"] { color: var(--dim); cursor: default; }
   .tm { flex: none; position: relative; width: 24px; height: 24px; display: flex; align-items: center; justify-content: flex-end; }
@@ -278,8 +281,9 @@
   .snips div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .bar { height: 4px; border-radius: 2px; background: #2a2f38; margin-top: 4px; overflow: hidden; }
   .bar > i { display: block; height: 100%; background: var(--ok); }
-  .bar > i.warn { background: var(--warn); }
-  .bar > i.crit { background: var(--crit); }
+  /* the track is dark in every theme, so amber and red are not the darker shades of a light one */
+  .bar > i.warn { background: #d29922; }
+  .bar > i.crit { background: #f85149; }
   .empty { color: var(--faint); font-size: 13px; padding: 6px 2px; }
 
   /* groups: a head in normal case above its rows, a rule between the groups and the windows */
@@ -713,6 +717,7 @@ function statusLine(s, light, muted) {
  */
 function ctxOf(s, limits) {
   if (s.contextTokens == null) return null;
+  limits = s.contextLimits || limits;                      // the session's model may have its own
   var count = fmtTokens(s.contextTokens);
   if (!limits.compact) return { short: count, full: count, lvl: '' };
   var pct = Math.min(100, Math.round(s.contextTokens / limits.compact * 100)) + '%';
@@ -850,7 +855,7 @@ function rowHtml(s, limits, opts) {
   if (board) hint += '; Alt+Up or Alt+Down moves and locks the row';
   hint += '; right-click or Shift+F10: its actions';
   var ctx = ctxOf(s, limits);
-  var tip = line + (ctx ? '\ncontext ' + ctx.full : '') + '\n' + (s.cwd || '') + (s.name ? '\n' + s.name : '') + '\n' + hint;
+  var tip = line + '\n' + h.text + (ctx ? '\ncontext ' + ctx.full : '') + '\n' + (s.cwd || '') + (s.name ? '\n' + s.name : '') + '\n' + hint;
   var stId = 'st-' + list + '-' + sid;
 
   var marks = (locked ? '<span class="mark lock" title="locked: it keeps its place, the others sort around it">' + LOCK_ON + '</span>' : '')
@@ -883,7 +888,9 @@ function rowHtml(s, limits, opts) {
     if (recycleOffered(s, opts) && !s.recycle.blocked && !RECYCLE_WORDS[recyclePhase(s)] && !(pe && pe.kind === 'pending')) {
       rcyc = '<button class="rec" data-act="recycle" tabindex="-1" aria-label="Recycle context" title="recycle context: it saves what it is doing, compacts and goes on">' + RECYCLE_ICON + '</button>';
     }
-    hov = (ctx ? '<span class="hctx ' + ctx.lvl + '" role="img" aria-label="context ' + esc(ctx.full) + '">' + esc(ctx.short) + '</span>' : '') + rcyc + bell + arch;
+    var recycling = opts.past ? null : RECYCLE_WORDS[recyclePhase(s)];   // its words take the number's place: the strip lies over the ones on the row
+    hov = (recycling ? '<span class="hctx run" title="' + esc(recycling[1]) + '">' + recycling[0] + '</span>'
+      : ctx ? '<span class="hctx ' + ctx.lvl + '" role="img" aria-label="context ' + esc(ctx.full) + '">' + esc(ctx.short) + '</span>' : '') + rcyc + bell + arch;
     var age = note ? '<span class="age note' + (flashing ? '' : ' busy') + '">' + esc(note) + '</span>' : '<span class="age">' + esc(fmtAge(rowMinutes(s))) + '</span>';
     var short = shortName(s);
     tail = '<button class="sid' + (short ? ' named' : '') + '" data-act="copyval" data-key="sid" data-copy="' + esc(short || sid) + '" title="'
@@ -2561,9 +2568,9 @@ function render() {
   var rule = '<div class="grule" role="separator"></div>';
   var windowsHtml = g.sections.map(function (sec) { return sectionHtml(sec, limits); }).join('');
   document.getElementById('addGroup').style.display = hasGroups() ? '' : 'none';
-  document.getElementById('sections').innerHTML = (topHtml ? topHtml + rule : '')
-    + (windowsHtml || (g.groups.some(function (sec) { return sec.shown.length || sec.archived.length; }) ? '' : '<div class="group"><div class="empty">' + emptyText + '</div></div>'))
-    + homeDropsHtml(g) + (restHtml ? rule + restHtml : '');
+  var midHtml = windowsHtml || (g.groups.some(function (sec) { return sec.shown.length || sec.archived.length; }) ? '' : '<div class="group"><div class="empty">' + emptyText + '</div></div>');
+  document.getElementById('sections').innerHTML = topHtml + (topHtml && (midHtml || restHtml) ? rule : '')   // a rule only between two blocks that are there
+    + midHtml + homeDropsHtml(g) + (midHtml && restHtml ? rule : '') + restHtml;
 
   var archived = g.archived;
   var archivedHtml = '';

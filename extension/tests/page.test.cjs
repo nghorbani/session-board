@@ -1750,7 +1750,8 @@ test('page: a hovered row shows how full its context is, left of its buttons, an
   const over = await look(A);
   assert.deepEqual([over.text, over.said, over.shown, over.left, over.title], ['34%', 'context 34.0k of 100k (34%)', true, true, still.title], 'on hover, left of the buttons, and the title keeps its width');
   assert.notEqual(over.strip, 'rgba(0, 0, 0, 0)', 'the title does not show through between the number and the buttons');
-  assert.equal(over.tip[1], 'context 34.0k of 100k (34%)');
+  assert.equal(over.tip[2], 'context 34.0k of 100k (34%)');
+  assert.equal(over.tip[1], await page.eval('document.querySelector(' + JSON.stringify(rowSel(A) + ' .title') + ').textContent'), 'the title, which the strip covers in a narrow side bar');
   await page.pointer(rowSel(B) + ' .title', 'move');
   const none = await look(B);
   assert.deepEqual([none.text, none.tip.some((x) => x.startsWith('context'))], [null, false], 'no count, nothing said');
@@ -1758,11 +1759,11 @@ test('page: a hovered row shows how full its context is, left of its buttons, an
   assert.deepEqual([full.standing.shown, full.shown], [true, false], 'past the save line a number stands on the row');
   await page.pointer(rowSel(D) + ' .title', 'move');
   const taken = await look(D);
-  assert.deepEqual([taken.standing.shown, taken.shown, taken.text, taken.colour, taken.tip[1]], [false, true, '95%', full.standing.colour, 'context 95.0k of 100k (95%)'], 'hovered: one number, beside the buttons, still amber');
+  assert.deepEqual([taken.standing.shown, taken.shown, taken.text, taken.colour, taken.tip[2]], [false, true, '95%', full.standing.colour, 'context 95.0k of 100k (95%)'], 'hovered: one number, beside the buttons, still amber');
   assert.notEqual(taken.colour, over.colour);
   await page.pointer(rowSel(F) + ' .title', 'move');
   const past = await look(F);
-  assert.deepEqual([past.text, past.shown, past.tip[1]], ['62%', true, 'context 62.0k of 100k (62%)'], 'an ended one: how full it was');
+  assert.deepEqual([past.text, past.shown, past.tip[2]], ['62%', true, 'context 62.0k of 100k (62%)'], 'an ended one: how full it was');
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: 300, height: 800, deviceScaleFactor: 1, mobile: false }, page.sessionId);
   await page.pointer(rowSel(D) + ' .title', 'move');
   assert.deepEqual([(await look(D)).text, (await look(D)).shown], ['95%', true], 'a narrow row drops the number of the save line, so the hover shows it');
@@ -1770,7 +1771,7 @@ test('page: a hovered row shows how full its context is, left of its buttons, an
   await polls(2);
   await page.pointer(rowSel(A) + ' .title', 'move');
   const bare = await look(A);
-  assert.deepEqual([bare.text, bare.tip[1]], ['34.0k', 'context 34.0k'], 'no compact limit in the settings: the count alone');
+  assert.deepEqual([bare.text, bare.tip[2]], ['34.0k', 'context 34.0k'], 'no compact limit in the settings: the count alone');
   await page.close();
 });
 
@@ -2142,10 +2143,13 @@ test('page (webview): Recycle context is on the row and in its menu where it wou
   await page.pointer(rowSel(A) + ' .rec');
   look = await recycleLook(page, A);
   assert.deepEqual([look.button, look.phase], [false, 'pausing…'], 'at once, and no second press');
+  const seen = () => page.eval('(function () { var r = document.querySelector(' + JSON.stringify(rowSel(A)) + '); return Array.prototype.filter.call(r.querySelectorAll(".rcy, .hctx, .ctxn"), function (e) { var c = getComputedStyle(e); return c.visibility === "visible" && c.opacity === "1" && c.display !== "none"; }).map(function (e) { return e.textContent; }); })()');
+  assert.deepEqual(await seen(), ['pausing…'], 'the pointer is still on the row: the strip says it, in place of the number');
   assert.ok((await page.menu(A)).includes('recycle:off'));
   for (const [phase, text] of [['saving', 'saving…'], ['compacting', 'compacting…']]) {
     await page.host({ type: 'snapshot', data: snapOf({ phase }) });
     await recycleUntil(page, A, (l) => l.phase === text && !l.button, text);
+    assert.deepEqual(await seen(), [text]);
   }
   await page.host({ type: 'snapshot', data: snapOf() });
   await recycleUntil(page, A, (l) => l.button && l.phase === null, 'the row as before');
@@ -2917,6 +2921,86 @@ function contrast(a, b) {
   const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m);
   return (x + 0.05) / (y + 0.05);
 }
+
+test('page: a session whose model has its own compact window is measured against that one', opts, async () => {
+  fake.snapshot = snapshotOf([
+    row(A, 'Own window', 'idle', { contextTokens: 340000, contextLimits: { compact: 1000000, save: 920000 } }),
+    row(B, 'Own window, no number', 'idle', { pid: 200, contextTokens: 340000, contextLimits: { compact: null, save: null } }),
+    row(C, 'The board\'s', 'idle', { pid: 300, contextTokens: 95000, contextLimits: null }),
+  ]);
+  const page = await openPage();
+  await page.until((x) => x.rows.length === 3, 'the rows');
+  assert.deepEqual(await page.eval('[' + [A, B, C].map((id) => 'document.querySelector(' + JSON.stringify(rowSel(id) + ' .hctx') + ')').join(', ') + '].map(function (e) { return [e.textContent, e.className]; })'),
+    [['34%', 'hctx '], ['340k', 'hctx '], ['95%', 'hctx warn']]);
+  await page.close();
+});
+
+test('page (webview): in a light theme the context number of a hovered row reaches 4.5:1 past the save line and at the compact line', opts, async () => {
+  const snap = snapshotOf([row(A, 'Past the save line', 'idle', { contextTokens: 95000 }), row(B, 'At the compact line', 'idle', { pid: 200, contextTokens: 100000 })]);
+  const page = await openWebviewPage(snap);
+  await page.until((x) => x.rows.length === 2, 'the rows');
+  await page.eval('document.documentElement.style.setProperty("--vscode-sideBar-background", "#f8f8f8"); document.documentElement.style.setProperty("--vscode-list-hoverBackground", "#e8e8e8"); document.body.classList.add("vscode-light"); true');
+  for (const [id, sel, want] of [[A, '.hctx.warn', 'rgb(125, 78, 0)'], [B, '.hctx.crit', 'rgb(185, 28, 40)']]) {
+    await page.pointer(rowSel(id) + ' .title', 'move');
+    const seen = await page.eval('(function () { var r = document.querySelector(' + JSON.stringify(rowSel(id)) + '), h = r.querySelector(' + JSON.stringify(sel) + '); return { colour: getComputedStyle(h).color, shown: getComputedStyle(h).opacity === "1", under: getComputedStyle(r).backgroundColor }; })()');
+    assert.deepEqual(seen, { colour: want, shown: true, under: 'rgb(232, 232, 232)' }, sel);
+    assert.ok(contrast(seen.colour, seen.under) >= 4.5, sel + ' reaches ' + contrast(seen.colour, seen.under).toFixed(2) + ':1');
+  }
+  await page.pointer('#counts', 'move');
+  assert.equal(await page.eval('getComputedStyle(document.querySelector(' + JSON.stringify(rowSel(A) + ' .ctxn.warn') + ')).color'), 'rgb(125, 78, 0)', 'the number that stays on the row');
+  await page.close();
+});
+
+test('page (webview): in a light theme the amber and red fill of a usage bar stands out from its track, at least 3:1', opts, async () => {
+  const snap = snapshotOf([row(A, 'Any', 'idle')]);
+  snap.usage.windows = { five_hour: { label: '5h', usedPct: 85, resetsAt: null, expired: false }, seven_day: { label: '7d', usedPct: 95, resetsAt: null, expired: false } };
+  const page = await openWebviewPage(snap);
+  await page.until((x) => x.rows.length === 1, 'the row');
+  await page.eval('document.body.classList.add("vscode-light"); true');
+  for (const lvl of ['warn', 'crit']) {
+    const [fill, track] = await page.eval('(function () { var i = document.querySelector(".usage .bar > i.' + lvl + '"); return [getComputedStyle(i).backgroundColor, getComputedStyle(i.parentNode).backgroundColor]; })()');
+    assert.ok(contrast(fill, track) >= 3, lvl + ' reaches ' + contrast(fill, track).toFixed(2) + ':1');
+  }
+  await page.close();
+});
+
+test('page: a row of another window moved into an empty group takes the group below the windows at once; Details of an ended row give its context; over the limit it reads 100%', opts, async () => {
+  fake.calls.length = 0;
+  fake.groups = groupsOk;
+  fake.snapshot = snapshotOf([
+    row(A, 'Here', 'idle', Object.assign({ contextTokens: 140000 }, win(1, 'alpha'))),
+    row(B, 'There', 'idle', Object.assign({ pid: 200 }, win(2, 'beta'))),
+  ], Object.assign({ thisWindowId: 1, groups: [grp(G1, 'Empty', 0)], ended: [ended(F, 'Ended', Object.assign({ contextTokens: 62000 }, win(1, 'alpha')))] }, auto));
+  const page = await openPage();
+  let s = await page.until((x) => x.sections.length === 3, 'the group and two windows');
+  assert.equal(s.sections[0].label, 'Empty');
+  assert.equal(await page.eval('document.querySelector(' + JSON.stringify(rowSel(A) + ' .hctx') + ').textContent'), '100%');
+  await page.act(F, 'details');
+  s = await page.until((x) => x.details.length === 1, 'the details');
+  assert.ok(s.details[0].includes('context62.0k of 100k (62%)'), s.details[0]);
+  await page.eval('sendGroups({ op: "move", sessionId: ' + JSON.stringify(B) + ', group: ' + JSON.stringify(G1) + ' }, function (o) { o.member(' + JSON.stringify(B) + ', ' + JSON.stringify(G1) + '); }, null); true');
+  s = await page.until((x) => x.sections.some((sec) => sec.label === 'Empty' && sec.rows.includes(B)), 'B in the group');
+  assert.equal(s.sections[s.sections.length - 1].label, 'Empty', 'below the windows before the next poll');
+  await page.close();
+});
+
+test('page: every session is in a group: a rule stands only between two blocks that are there', opts, async () => {
+  const blocks = '(function () { return Array.prototype.map.call(document.querySelectorAll("#sections > *"), function (e) { return e.classList.contains("grule") ? "rule" : e.classList.contains("home-drop") ? null : (e.querySelector(".label") || {}).textContent; }).filter(Boolean); })()';
+  const here = row(A, 'Here', 'idle', Object.assign({ groupId: G1 }, win(1, 'here')));
+  const there = row(B, 'There', 'idle', Object.assign({ pid: 200, groupId: G2 }, win(2, 'there')));
+  const release = grp(G1, 'Release', 0, { members: 1 }), later = grp(G2, 'Later', 1, { members: 1 });
+  for (const [rows, groups, want] of [
+    [[here, there], [release, later], ['Release', 'rule', 'Later']],
+    [[there], [later], ['Later']],
+    [[here], [release], ['Release']],
+  ]) {
+    fake.snapshot = snapshotOf(rows, { thisWindowId: 1, groups });
+    const page = await openPage();
+    await page.until((x) => x.rows.length === rows.length, 'the rows');
+    assert.deepEqual(await page.eval(blocks), want);
+    await page.close();
+  }
+});
 
 test('page (webview): in a light theme the lights take the darker shades, each at least 3:1 against the side bar', opts, async () => {
   const snap = snapshotOf([
